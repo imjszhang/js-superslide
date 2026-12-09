@@ -169,13 +169,26 @@ vec3 _smEnvRadiance(vec3 rd, float rough) {
   return mix(skyGrad + sunLobe, mix(uGroundCol, uSkyCol, elev), rough * 0.48);
 }
 
-vec3 stageShade(Surface s, vec3 worldPos, vec4 shadowCoord) {
+vec3 stageShade(Surface s, vec3 worldPos, vec3 geomNormal, vec4 shadowCoord) {
   vec3 N = normalize(s.normal);
+  vec3 Gnorm = normalize(geomNormal);
   vec3 V = normalize(uCamPos - worldPos);
   vec3 L = normalize(uSunDir);
   if (dot(N, V) < 0.0) N = -N;
   vec3 H = normalize(L + V);
   float rough = clamp(s.roughness, 0.04, 0.99);
+  // Kaplanyan/Hill geometric + surface-normal specular anti-aliasing suppresses sub-pixel glint shimmer
+  // while leaving crisp flat reflections and rich micro-relief fully intact.
+  if (uSpecularAA > 1e-4) {
+    vec3 dGdx = dFdx(Gnorm);
+    vec3 dGdy = dFdy(Gnorm);
+    vec3 dNdx = dFdx(N);
+    vec3 dNdy = dFdy(N);
+    float gVar = max(dot(dGdx, dGdx), dot(dGdy, dGdy));
+    float nVar = max(dot(dNdx, dNdx), dot(dNdy, dNdy));
+    float kRough2 = min(2.0 * max(gVar, nVar) * uSpecularAA, 0.34);
+    rough = sqrt(clamp(rough * rough + kRough2, 0.0016, 0.9801));
+  }
   float metal = clamp(s.metallic, 0.0, 1.0);
   float ndl = max(dot(N, L), 0.0);
   float ndv = max(dot(N, V), 1e-4);
@@ -224,12 +237,28 @@ vec3 stageShade(Surface s, vec3 worldPos, vec4 shadowCoord) {
     vec3 toFrag = worldPos - uCamPos;
     float dist = length(toFrag);
     vec3 rd = toFrag / max(dist, 1e-4);
-    float fogAmt = clamp(1.0 - exp(-pow(dist * uFogDensity, 1.18)), 0.0, 0.96);
+    float fogAmt;
+    if (uFogHeight > 1e-4) {
+      float b = uFogHeight;
+      float y0 = clamp(abs(uCamPos.y - uFogBase), 0.0, 180.0);
+      float y1 = clamp(max(worldPos.y - uFogBase, 0.0), 0.0, 180.0);
+      float dy = y1 - y0;
+      float integral = abs(dy * b) < 1e-3
+        ? exp(-y0 * b)
+        : (exp(-y0 * b) - exp(-y1 * b)) / (dy * b);
+      fogAmt = clamp(1.0 - exp(-dist * uFogDensity * clamp(integral, 0.0, 4.0)), 0.0, 0.95);
+    } else {
+      fogAmt = clamp(1.0 - exp(-pow(dist * uFogDensity, 1.18)), 0.0, 0.96);
+    }
     float mu = max(dot(rd, L), 0.0);
-    vec3 fogCol = mix(uFogCol, uSunCol * 0.65, pow(mu, 5.0) * 0.42);
+    vec3 mieCol = uHasFogSun > 0.5 ? uFogSunCol : uSunCol * 0.55;
+    vec3 fogCol = mix(uFogCol, mieCol, pow(mu, max(uFogSunExp, 1.0)) * uFogSunStrength);
     col = mix(col, fogCol, fogAmt);
   }
   return col;
+}
+vec3 stageShade(Surface s, vec3 worldPos, vec4 shadowCoord) {
+  return stageShade(s, worldPos, s.normal, shadowCoord);
 }
 `;
 
@@ -260,6 +289,7 @@ export function createStage(ctx, opts = {}) {
     depthScale = 1,
     samples = 4,
     aa = "fxaa",
+    specularAA = 0.55,
   } = opts;
 
   const stageOwner = ctx.gfx.owner ?? null;
@@ -357,6 +387,13 @@ export function createStage(ctx, opts = {}) {
     uHasShadow: { value: 0 },
     uFogCol: { value: initFogCol },
     uFogDensity: { value: fog?.density ?? 0 },
+    uFogHeight: { value: fog?.height ?? 0 },
+    uFogBase: { value: fog?.base ?? 0 },
+    uFogSunCol: { value: new THREE.Color().set(fog?.sunColor ?? 0xffc88a) },
+    uHasFogSun: { value: fog?.sunColor != null ? 1 : 0 },
+    uFogSunExp: { value: fog?.sunExp ?? 6.0 },
+    uFogSunStrength: { value: fog?.sunStrength ?? 0.42 },
+    uSpecularAA: { value: specularAA },
     uCamPos: { value: new THREE.Vector3(0, 1.2, 6) },
     uTime: { value: 0 },
   };
@@ -398,6 +435,11 @@ export function createStage(ctx, opts = {}) {
   }
 
   const tmpVec = new THREE.Vector3();
+  const tmpFw = new THREE.Vector3();
+  const tmpRt = new THREE.Vector3();
+  const tmpUp = new THREE.Vector3();
+  const tmpSunW = new THREE.Vector3();
+  const tmpSunP = new THREE.Vector3();
   const ownedMaterials = [];
   const ownedReflections = [];
 
@@ -436,6 +478,12 @@ export function createStage(ctx, opts = {}) {
       rim = null,
       fogColor = null,
       fogDensity = null,
+      fogHeight = null,
+      fogBase = null,
+      fogSunColor = null,
+      fogSunExp = null,
+      fogSunStrength = null,
+      specularAA: nextSpecAA = null,
       shadowExtent: nextExtent = null,
       shadowTarget = null,
       shadowDist = null,
@@ -458,6 +506,15 @@ export function createStage(ctx, opts = {}) {
       if (rim != null) setColorOrVec(sharedUniforms.uRimCol.value, rim);
       if (fogColor != null) setColorOrVec(sharedUniforms.uFogCol.value, fogColor);
       if (typeof fogDensity === "number") sharedUniforms.uFogDensity.value = fogDensity;
+      if (typeof fogHeight === "number") sharedUniforms.uFogHeight.value = fogHeight;
+      if (typeof fogBase === "number") sharedUniforms.uFogBase.value = fogBase;
+      if (fogSunColor != null) {
+        setColorOrVec(sharedUniforms.uFogSunCol.value, fogSunColor);
+        sharedUniforms.uHasFogSun.value = 1;
+      }
+      if (typeof fogSunExp === "number") sharedUniforms.uFogSunExp.value = fogSunExp;
+      if (typeof fogSunStrength === "number") sharedUniforms.uFogSunStrength.value = fogSunStrength;
+      if (typeof nextSpecAA === "number") sharedUniforms.uSpecularAA.value = nextSpecAA;
       if (shadowCfg) {
         if (typeof nextExtent === "number") {
           shadowCfg.extent = nextExtent;
@@ -533,6 +590,7 @@ export function createStage(ctx, opts = {}) {
         attributes = "",
         varyings = "",
         instanced = false,
+        specularAA: matSpecAA = null,
         uniforms = {},
       } = hooks;
 
@@ -613,8 +671,8 @@ ${varyings ? varyings.replace(/\bout\b/g, "in") : ""}
 uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uRimCol;
 uniform sampler2D uShadowMap;
 uniform float uShadowBias, uShadowRadius, uHasShadow;
-uniform vec3 uFogCol, uCamPos;
-uniform float uFogDensity, uTime;
+uniform vec3 uFogCol, uFogSunCol, uCamPos;
+uniform float uFogDensity, uFogHeight, uFogBase, uHasFogSun, uFogSunExp, uFogSunStrength, uSpecularAA, uTime;
 ${autoFragDecls}
 out vec4 o;
 ${STAGE_MAT_LIGHTING}
@@ -631,9 +689,13 @@ void main() {
   s.sssCol = vec3(1.0);
   s.alpha = 1.0;
   ${surface}
-  vec3 lit = stageShade(s, vWorld, vShadowCoord);
+  vec3 lit = stageShade(s, vWorld, vNormal, vShadowCoord);
   o = vec4(lit, s.alpha);
 }`;
+
+      if (typeof matSpecAA === "number") {
+        mergedUniforms.uSpecularAA = { value: matSpecAA };
+      }
 
       for (const [k, val] of Object.entries(uniforms)) {
         mergedUniforms[k] = val && typeof val === "object" && "value" in val ? val : { value: val };
@@ -770,11 +832,29 @@ void main() {
       return { c, a: 1, shade };
     },
 
+    cameraBasis(camera = cam, targetUniforms = null) {
+      camera.updateMatrixWorld(false);
+      camera.getWorldDirection(tmpFw).normalize();
+      tmpRt.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      tmpUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+      const tanHalfFov = Math.tan(((camera.fov / Math.max(1e-4, camera.zoom)) * Math.PI) / 360);
+      const aspect = camera.aspect || ctx.gfx.aspect || 16 / 9;
+      if (targetUniforms) {
+        if (targetUniforms.uFw?.value?.copy) targetUniforms.uFw.value.copy(tmpFw);
+        if (targetUniforms.uRt?.value?.copy) targetUniforms.uRt.value.copy(tmpRt);
+        if (targetUniforms.uUp?.value?.copy) targetUniforms.uUp.value.copy(tmpUp);
+        if (targetUniforms.uTan) targetUniforms.uTan.value = tanHalfFov;
+        if (targetUniforms.uAsp) targetUniforms.uAsp.value = aspect;
+        if (targetUniforms.uCamPos?.value?.copy) targetUniforms.uCamPos.value.copy(camera.position);
+      }
+      return { forward: tmpFw, right: tmpRt, up: tmpUp, tanHalfFov, aspect };
+    },
+
     projectBox(pts) {
       return projectRect(pts, cam, ctx.view);
     },
 
-    render(out, s, { bgPass = null, post = {}, prePost = null, forceDepth = false, onCustomDepth = null } = {}) {
+    render(out, s, { bgPass = null, post = {}, prePost = null, shafts = null, forceDepth = false, onCustomDepth = null } = {}) {
       sharedUniforms.uCamPos.value.copy(cam.position);
       sharedUniforms.uTime.value = s?.t || 0;
       if (shadowCfg && shadowCfg.auto && !shadowUpdatedThisRender) {
@@ -789,10 +869,30 @@ void main() {
         ctx.gfx.draw(scene, cam, rt, { clear: true, clearDepth: true });
       }
 
+      let resolvedShafts = null;
+      if (shafts && (shafts.strength ?? 0) > 1e-4) {
+        const sDir = shafts.dir
+          ? tmpVec.set(shafts.dir[0] ?? shafts.dir.x, shafts.dir[1] ?? shafts.dir.y, shafts.dir[2] ?? shafts.dir.z).normalize()
+          : sharedUniforms.uSunDir.value;
+        cam.getWorldDirection(tmpFw).normalize();
+        const facing = Math.max(0, Math.min(1, tmpFw.dot(sDir) * 2.2));
+        if (facing > 1e-3) {
+          tmpSunW.copy(cam.position).addScaledVector(sDir, Math.max(10, cam.far * 0.5));
+          tmpSunP.copy(tmpSunW).project(cam);
+          resolvedShafts = {
+            ...shafts,
+            sunUv: [tmpSunP.x * 0.5 + 0.5, tmpSunP.y * 0.5 + 0.5],
+            color: shafts.color ?? sharedUniforms.uSunCol.value,
+            strength: shafts.strength * facing,
+          };
+        }
+      }
+
       const wantDepth = Boolean(
         depthTexture &&
           (forceDepth ||
             s?._wantDepth === true ||
+            resolvedShafts !== null ||
             (post.aperture ?? 0) > 1e-4 ||
             (post.ao ?? 0) > 1e-4)
       );
@@ -837,6 +937,7 @@ void main() {
         camNear: cam.near,
         camFar: cam.far,
         camFov: cam.fov / Math.max(1e-4, cam.zoom),
+        shafts: resolvedShafts,
         aa,
         time: s?.t || 0,
         ...post,

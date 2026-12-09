@@ -317,7 +317,7 @@ export const s03Fold = {
   title: "We only stand on the last millimeter.",
   medium: "tactile",
   enterWith: "depth-rift",
-  hud: { color: "#e8e3d9", font: "mono", alpha: 0.62 },
+  hud: { color: "auto", font: "mono", alpha: 0.68 },
   beats: [
     { dur: 2.4, hold: 0.4, page: "03" },
     { dur: 2.9, hold: 3.0, page: "4.54 Ga" },

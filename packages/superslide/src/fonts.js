@@ -4,11 +4,11 @@
  */
 
 const CJK_SANS =
-  '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+  '"DeckCJK", "Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 const CJK_SERIF =
-  '"Songti SC", "Noto Serif CJK SC", "STSong", Georgia, serif';
+  '"DeckCJKSerif", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif';
 const CJK_MONO =
-  '"PingFang SC", "Noto Sans Mono CJK SC", monospace';
+  '"DeckCJK", "Source Han Sans SC", "PingFang SC", "Noto Sans Mono CJK SC", monospace';
 
 export const DEFAULT_FONT_PRESETS = {
   display: { family: "Unb", weight: 300, fallback: CJK_SANS },
@@ -39,8 +39,11 @@ export const DEFAULT_FONT_PRESETS = {
   jb: { family: "JBMono", weight: 700, fallback: CJK_MONO },
   pixel: { family: "Pixel", weight: 400, fallback: CJK_MONO },
   cjk: { family: CJK_SANS, weight: 400, raw: true },
+  cjkMed: { family: CJK_SANS, weight: 500, raw: true },
   cjkBold: { family: CJK_SANS, weight: 700, raw: true },
+  cjkDisplay: { family: CJK_SANS, weight: 800, raw: true },
   cjkSerif: { family: CJK_SERIF, weight: 400, raw: true },
+  cjkSerifBold: { family: CJK_SERIF, weight: 700, raw: true },
 };
 
 export const DEFAULT_FONT_FACES = [
@@ -78,10 +81,12 @@ export async function loadFonts({
   faces = DEFAULT_FONT_FACES,
 } = {}) {
   const inlined = (typeof window !== "undefined" && window.__FONTS) || {};
+  const extraFaces = (typeof window !== "undefined" && Array.isArray(window.__FONT_FACES) && window.__FONT_FACES) || [];
+  const allFaces = [...faces, ...extraFaces];
   const resolveUrl = (file) => inlined[file] || baseUrl + file;
 
   await Promise.all(
-    faces.map(async ([family, file, desc = {}]) => {
+    allFaces.map(async ([family, file, desc = {}]) => {
       try {
         const ff = new FontFace(family, `url(${resolveUrl(file)})`, desc);
         await ff.load();

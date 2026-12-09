@@ -203,6 +203,66 @@ export function createParametricSurface(segU, segV, evalPoint, { flipWinding = f
 }
 
 /**
+ * Build a smooth curved 3D ribbon or arch band for physical in-world typography, banners,
+ * architectural fascia strips, or floating paper slips.
+ * Supply `evalPoint(u, v)` to conform directly to any host parametric surface (offsetting along
+ * its approximate normal via `normalOffset`), or rely on built-in `arc` / `wave` camber.
+ */
+export function createSurfaceRibbon({
+  width = 8,
+  height = 1.4,
+  segU = 48,
+  segV = 8,
+  arc = 0,
+  wave = 0,
+  waveFreq = Math.PI,
+  tiltX = 0,
+  evalPoint = null,
+  normalOffset = 0,
+  flipWinding = false,
+} = {}) {
+  const cosT = Math.cos(tiltX);
+  const sinT = Math.sin(tiltX);
+  const baseEval =
+    typeof evalPoint === "function"
+      ? evalPoint
+      : (u, v) => {
+          const x = (u - 0.5) * width;
+          const ly = (0.5 - v) * height;
+          const curveZ =
+            Math.sin((u - 0.5) * Math.PI) * 0 +
+            (arc ? -(Math.pow((u - 0.5) * 2, 2) - 0.5) * arc : 0) +
+            (wave ? Math.sin(u * waveFreq) * wave : 0);
+          return [x, ly * cosT - curveZ * sinT, ly * sinT + curveZ * cosT];
+        };
+
+  if (Math.abs(normalOffset) > 1e-5 && typeof evalPoint === "function") {
+    const eps = 1e-3;
+    return createParametricSurface(
+      segU,
+      segV,
+      (u, v) => {
+        const p0 = baseEval(u, v);
+        const pu = baseEval(Math.min(1, u + eps), v);
+        const pv = baseEval(u, Math.min(1, v + eps));
+        const tux = pu[0] - p0[0], tuy = pu[1] - p0[1], tuz = pu[2] - p0[2];
+        const tvx = pv[0] - p0[0], tvy = pv[1] - p0[1], tvz = pv[2] - p0[2];
+        let nx = tvy * tuz - tvz * tuy;
+        let ny = tvz * tux - tvx * tuz;
+        let nz = tvx * tuy - tvy * tux;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len;
+        ny /= len;
+        nz /= len;
+        return [p0[0] + nx * normalOffset, p0[1] + ny * normalOffset, p0[2] + nz * normalOffset];
+      },
+      { flipWinding }
+    );
+  }
+  return createParametricSurface(segU, segV, baseEval, { flipWinding });
+}
+
+/**
  * Deterministic fast PRNG (Mulberry32) so procedural high-density fields stay reproducible
  * across real-time playback, Oracle verification, and offline video export.
  */

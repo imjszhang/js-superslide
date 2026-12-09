@@ -25,8 +25,9 @@ export const s01Axis = {
   id: "axis",
   title: "One second.",
   medium: "graphic",
+  livePreview: "next",
   enterWith: "fade",
-  hud: { color: "#1c1f24", font: "mono", alpha: 0.55 },
+  hud: { color: "auto", font: "mono", alpha: 0.66 },
   beats: [
     { dur: 1.9, hold: 0.4, page: "01" },
     { dur: 2.8, hold: 2.6, page: "4.54 Ga" },
@@ -136,67 +137,20 @@ export const s01Axis = {
           float bevelOut = exp(-max(dAp, 0.0) * 280.0) * 0.14 * boardAlpha;
           col *= 1.0 - bevelOut;
 
-          // Recessed die-cut architectural aperture (right column at rest -> full viewport on live crossing)
+          // Recessed die-cut architectural aperture (always displays live GPU output of Scene 2 via livePreview: "next")
           if (dAp < 0.0) {
-            vec2 apSize = max(b1 - b0, vec2(1e-4));
-            vec2 apUv = (uv - b0) / apSize;
             vec3 inside;
             if (uHasLive > 0.5) {
-              // Crisp undistorted live window into Scene 2 converging to exact 1:1 UV at transP = 1
-              float zoom = mix(1.06, 1.0, k * k * (3.0 - 2.0 * k));
-              vec2 liveUv = clamp((uv - apCenter * (1.0 - k) - vec2(0.5) * k) / zoom + apCenter * (1.0 - k) + vec2(0.5) * k, 0.0, 1.0);
+              // Exact pixel-locked 1:1 framing at rest (k = 0) expanding cleanly to full viewport (k = 1) -> zero entry step!
+              vec2 liveUv = clamp(uv, vec2(0.001), vec2(0.999));
               inside = toLin(texture(tLive, liveUv).rgb);
             } else {
-              // Exact midnight-navy pre-dawn fjord matching Scene 2's p=0.15 frame seamlessly
-              float hz = 0.492;
-              vec3 zen = toLin(vec3(0.018, 0.040, 0.098));
-              vec3 hor = toLin(vec3(0.145, 0.228, 0.392));
-              if (apUv.y >= hz) {
-                float el = clamp((apUv.y - hz) / (1.0 - hz), 0.0, 1.0);
-                inside = mix(hor, zen, pow(el, 0.50));
-                float cloud = mFbm2(vec2(apUv.x * 3.8 + uTime * 0.015, el * 7.2), 4);
-                inside = mix(inside, toLin(vec3(0.042, 0.076, 0.162)), smoothstep(0.40, 0.76, cloud) * (1.0 - el * 0.52) * 0.58);
-                float moonD = length((apUv - vec2(-0.10 + uPulse * 0.14, hz + 0.038)) * vec2(0.56, 1.0));
-                inside += toLin(vec3(0.62, 0.77, 0.98)) * exp(-moonD * 4.8) * (0.40 + 0.48 * uPulse);
-                float rx = apUv.x * 4.4 + 1.15;
-                float rH = (1.0 - abs(sin(rx * 1.35))) * 0.145 + (1.0 - abs(sin(rx * 3.1 + 0.6))) * 0.048 + (1.0 - abs(sin(rx * 6.8))) * 0.016;
-                rH *= smoothstep(0.04, 0.78, apUv.x);
-                float isMtn = step(el, rH);
-                float ridgeLit = smoothstep(0.0, rH + 0.001, el) * 0.5 + 0.5;
-                vec3 mtnCol = mix(toLin(vec3(0.055, 0.092, 0.168)), toLin(vec3(0.095, 0.142, 0.235)), ridgeLit * (1.0 - apUv.x * 0.45));
-                inside = mix(inside, mtnCol, isMtn);
-                // Soft circular anti-aliased pinpoint zenith stars
-                vec2 stGrid = vec2(apUv.x * 46.0, el * 76.0);
-                vec2 stId = floor(stGrid);
-                vec2 stF = fract(stGrid) - 0.5;
-                float stRnd = mHash21(stId);
-                vec2 stJit = (mHash22(stId + 3.1) - 0.5) * 0.56;
-                float star = smoothstep(0.11, 0.015, length(stF - stJit)) * step(0.962, stRnd) * (0.45 + 0.55 * mHash21(stId + 9.7));
-                inside += vec3(0.78, 0.88, 1.0) * star * smoothstep(0.32, 0.80, el) * (1.0 - isMtn) * 0.78;
-              } else {
-                float wd = clamp((hz - apUv.y) / hz, 0.0, 1.0);
-                vec3 seaFar = toLin(vec3(0.102, 0.165, 0.295));
-                vec3 seaNear = toLin(vec3(0.012, 0.026, 0.062));
-                inside = mix(seaFar, seaNear, pow(wd, 0.58));
-                // Clean mirrored jagged mountain peak silhouette
-                float rx = apUv.x * 4.4 + 1.15;
-                float rH = ((1.0 - abs(sin(rx * 1.35))) * 0.145 + (1.0 - abs(sin(rx * 3.1 + 0.6))) * 0.048 + (1.0 - abs(sin(rx * 6.8))) * 0.016) * smoothstep(0.04, 0.78, apUv.x);
-                float reflMtn = smoothstep(rH + 0.018, rH - 0.008, wd);
-                inside = mix(inside, toLin(vec3(0.018, 0.036, 0.082)), reflMtn * 0.68);
-                // Monotonic perspective-mapped silky ripples (zero mid-water dark reversal band!)
-                float wy = 14.0 / (wd + 0.14);
-                float rip = mNoise2(vec2(apUv.x * 11.0, wy - uTime * 0.55)) * 0.62
-                          + mNoise2(vec2(apUv.x * 23.0 + 3.1, wy * 2.1 - uTime * 0.92)) * 0.38;
-                float sheenX = exp(-pow((apUv.x - 0.02) * 2.35, 2.0));
-                float depthFade = smoothstep(0.0, 0.03, wd) * (1.0 - wd * 0.52);
-                inside += toLin(vec3(0.46, 0.64, 0.92)) * pow(rip, 3.0) * sheenX * (0.28 + 0.34 * uPulse) * depthFade;
-              }
-              inside += mIgn(gl_FragCoord.xy + 19.0) * 0.002;
+              inside = toLin(vec3(0.024, 0.046, 0.102));
             }
-            // Real interior die-cut wall cast shadow from upper-left gallery lighting
-            float topSh = smoothstep(0.0, 0.028 * (1.0 - k), b1.y - uv.y);
-            float leftSh = smoothstep(0.0, 0.018 * (1.0 - k), uv.x - b0.x);
-            float innerAo = mix(0.42, 1.0, topSh * leftSh);
+            // Real interior die-cut museum-board shadow rim receding softly as the window opens full-bleed
+            float topSh = smoothstep(0.0, 0.026 * (1.0 - k), b1.y - uv.y);
+            float leftSh = smoothstep(0.0, 0.017 * (1.0 - k), uv.x - b0.x);
+            float innerAo = mix(0.46, 1.0, topSh * leftSh);
             float aaEdge = smoothstep(0.0, -min(px.x, px.y) * 1.35, dAp);
             col = mix(col, inside * mix(1.0, innerAo, boardAlpha), aaEdge);
           }
@@ -357,7 +311,8 @@ export const s01Axis = {
       render(out, s) {
         const st = this._state;
         const hasLive = Boolean(s.liveTarget);
-        const kRaw = hasLive ? clamp(s.transP ?? 0, 0, 1) : 0;
+        const inTrans = hasLive && !s.isPreview && s.transP !== null;
+        const kRaw = inTrans ? clamp(s.transP, 0, 1) : 0;
         const k = kRaw < 0.5 ? 4 * kRaw * kRaw * kRaw : 1 - Math.pow(-2 * kRaw + 2, 3) / 2;
 
         const u = platePass.u;
@@ -365,8 +320,7 @@ export const s01Axis = {
         u.uHasLive.value = hasLive ? 1 : 0;
         u.uTransP.value = k;
 
-        if (hasLive) {
-          // Outer right/bottom margin seals rapidly behind the bottom-right HUD before p=0.45 so "02" reads crisp on midnight navy
+        if (inTrans) {
           const kOuter = ease.out3(kRaw);
           u.uAp.value.set(
             lerp(st.restX0, 0.0, k),

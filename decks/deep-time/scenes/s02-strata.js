@@ -18,6 +18,7 @@ import {
   GLSL_ATMOS,
   GLSL_COLOR,
   GLSL_MATH,
+  GLSL_MEDIUM,
   mergeGeometries,
   createInstancedField,
   createParametricSurface,
@@ -72,7 +73,7 @@ export const s02Strata = {
   title: "Weight turns dust to stone.",
   medium: "world",
   enterWith: "shutter-portal",
-  hud: { color: "#f3ece1", font: "mono", alpha: 0.62 },
+  hud: { color: "auto", font: "mono", alpha: 0.68 },
   beats: [
     { dur: 3.1, hold: 0.4, page: "02" },
     { dur: 3.4, hold: 3.2, page: "BASALT" },
@@ -99,7 +100,8 @@ export const s02Strata = {
         radius: 2.1,
         auto: false,
       },
-      fog: { color: 0x1e2736, density: 0.0105 },
+      fog: { color: 0x111e33, density: 0.0082, height: 0.095, base: 0.0, sunColor: 0xffb86e, sunExp: 9.0, sunStrength: 0.58 },
+      specularAA: 0.92,
       depthTexture: true,
       samples: 4,
       aa: "fxaa",
@@ -181,20 +183,8 @@ export const s02Strata = {
       }
     );
 
-    const basisFw = new THREE.Vector3();
-    const basisRt = new THREE.Vector3();
-    const basisUp = new THREE.Vector3();
     function renderSkyForCam(target, camera) {
-      camera.matrixWorldInverse.extractBasis(basisRt, basisUp, basisFw);
-      // Camera looks along -Z column of matrixWorld
-      camera.getWorldDirection(basisFw);
-      basisRt.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-      basisUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
-      skyPass.u.uFw.value.copy(basisFw);
-      skyPass.u.uRt.value.copy(basisRt);
-      skyPass.u.uUp.value.copy(basisUp);
-      skyPass.u.uTan.value = Math.tan(((camera.fov / Math.max(1e-4, camera.zoom)) * Math.PI) / 360);
-      skyPass.u.uAsp.value = camera.aspect;
+      stg.cameraBasis(camera, skyPass.u);
       skyPass.render(target);
     }
 
@@ -260,31 +250,28 @@ export const s02Strata = {
         alb = mix(alb, vec3(0.56, 0.64, 0.74), foamBand * 0.82);
 
         float chamferMask = smoothstep(0.954, 0.986, vLocalY) * (1.0 - vFlatTop);
-        // Toksvig-inspired screen-space curvature roughness filtering kills sub-pixel dashed chamfer & face specular aliasing
-        vec3 dNdx = dFdx(vNormal);
-        vec3 dNdy = dFdy(vNormal);
-        float curvVar = clamp(sqrt(dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 1.9, 0.0, 0.62);
-        float distRough = clamp(camDist * 0.0068, 0.0, 0.42);
-        float rough = mix(0.66 + (1.0 - tri) * 0.22, 0.24, wet);
-        rough = mix(rough, 0.42, chamferMask);
-        rough = max(rough, max(0.38, 0.32 + curvVar + distRough));
+        // Rely on stageShade()'s native Kaplanyan geometric + surface-normal specular AA so rich granular volcanic relief stays alias-free
+        float rough = mix(0.56 + (1.0 - grainMed) * 0.30, 0.16, wet);
+        rough = mix(rough, 0.30, chamferMask);
 
-        // Smooth filtered warm rose-copper rim glint strictly along upper backlit crowns (never noisy vertical streaks)
         vec3 viewD = normalize(uCamPos - vWorld);
-        float upMask = smoothstep(1.2, 6.5, vWorld.y) * smoothstep(0.45, 0.96, vLocalY);
+        float upMask = smoothstep(1.2, 6.2, vWorld.y) * smoothstep(0.45, 0.96, vLocalY);
         float fresRim = pow(1.0 - max(dot(normalize(vNormal), viewD), 0.0), 3.4);
         float sunFace = pow(clamp(dot(normalize(vec3(vNormal.x, vNormal.y * 0.8, vNormal.z)), uSunDir), 0.0, 1.0), 2.4);
-        float edgeHot = (chamferMask * 0.75 + fresRim * 0.38) * upMask * sunFace * smoothstep(0.18, 0.95, uDawn) * (1.0 - curvVar * 0.55);
+        float edgeHot = (chamferMask * 0.82 + fresRim * 0.38) * upMask * sunFace * smoothstep(0.18, 0.95, uDawn);
 
-        // Gentle distance-faded normal relief prevents vertically stretched micro-speckle flecks on dark basalt faces
-        float nStrength = mix(0.046, 0.010, wet) * smoothstep(68.0, 14.0, camDist);
+        // Rich multi-scale fractured stone micro-normal relief filtered automatically by Kaplanyan specular AA
+        float nStrength = mix(0.145, 0.025, wet) * smoothstep(76.0, 10.0, camDist);
+        vec3 rockN = mPerturbNormal3(vWorld, vNormal, 2.35, nStrength);
+        // Subtle recessed inward crease shadow kick on horizontal basalt cooling-joint cracks
+        rockN = normalize(rockN + vec3(0.0, sign(fract(jointPhase) - 0.5) * jointLine * 0.38, 0.0));
         s.albedo = alb;
-        s.roughness = clamp(rough, 0.24, 0.95);
-        s.metallic = mix(0.04, 0.14, wet * 0.5 + chamferMask * 0.6);
-        s.normal = mPerturbNormal3(vWorld, vNormal, 1.12, nStrength);
-        s.emissive = vec3(1.18, 0.60, 0.28) * edgeHot * 0.82;
+        s.roughness = clamp(rough, 0.14, 0.95);
+        s.metallic = mix(0.04, 0.16, wet * 0.55 + chamferMask * 0.65);
+        s.normal = rockN;
+        s.emissive = vec3(1.18, 0.60, 0.28) * edgeHot * 0.78;
         float crownAo = mix(0.22, 1.0, smoothstep(0.0, 3.6, vWorld.y));
-        s.ao = crownAo * (1.0 - jointLine * 0.38);
+        s.ao = crownAo * (1.0 - jointLine * 0.44);
       `,
     });
 
@@ -343,29 +330,30 @@ export const s02Strata = {
     hexGeo.dispose();
     stg.add(columns);
 
-    // Distant caldera mountain horizon ring with genuine alpine ridge relief, glacial striations & base mist
+    // Distant caldera massif with dramatic raking alpine couloir ridges, glacial striations & luminous base mist
     const rangeGeo = buildDistantRange();
     const rangeMat = stg.material({
       extraFrag: GLSL_MATH,
       surface: `
-        float rMacro = mRidge2(vWorld.xz * 0.055 + vec2(1.4, -2.1), 5);
-        float rFine = mTriplanarFbm(vWorld, vNormal, 0.18);
-        vec3 nRock = mPerturbNormal3(vWorld, vNormal, 0.14, 0.42);
-        float slope = clamp(1.0 - nRock.y, 0.0, 1.0);
-        float snowLine = smoothstep(7.5, 19.5, vWorld.y + rMacro * 5.5) * smoothstep(0.72, 0.28, slope);
-        float moonSide = clamp(dot(nRock, normalize(vec3(-0.72, 0.45, -0.52))), 0.0, 1.0);
-        vec3 darkSlate = vec3(0.022, 0.036, 0.064);
-        vec3 litGranite = vec3(0.088, 0.122, 0.178);
-        vec3 rimeSnow = vec3(0.24, 0.29, 0.38);
-        vec3 col = mix(darkSlate, litGranite, rMacro * 0.55 + moonSide * 0.45) * (0.80 + rFine * 0.35);
-        col = mix(col, rimeSnow, snowLine * 0.55);
-        float baseMist = 1.0 - smoothstep(-0.5, 8.5, vWorld.y);
+        float rMacro = mRidge2(vWorld.xz * 0.072 + vec2(1.4, -2.1), 5);
+        float rCouloir = mRidge2(vec2(vWorld.x * 0.14 + vWorld.y * 0.06, vWorld.z * 0.11), 4);
+        vec3 nRock = mPerturbNormal3(vWorld, vNormal, 0.22, 0.68);
+        float sideMoon = clamp(dot(nRock, normalize(vec3(-0.88, 0.36, 0.30))), 0.0, 1.0);
+        float rimCrest = pow(clamp(rMacro * 0.6 + rCouloir * 0.4, 0.0, 1.0), 1.6);
+        float snowLine = smoothstep(5.5, 16.5, vWorld.y + rMacro * 6.0) * smoothstep(0.32, 0.85, sideMoon + rimCrest * 0.35);
+        vec3 shadowFace = vec3(0.014, 0.026, 0.052);
+        vec3 litSpur = vec3(0.14, 0.20, 0.30);
+        vec3 rimeSnow = vec3(0.46, 0.56, 0.72);
+        vec3 col = mix(shadowFace, litSpur, sideMoon * 0.68 + rimCrest * 0.32);
+        col = mix(col, rimeSnow, snowLine * 0.62);
+        float baseMist = 1.0 - smoothstep(-0.5, 9.2, vWorld.y);
         s.albedo = col;
         s.normal = nRock;
-        s.roughness = 0.92;
+        s.roughness = 0.88;
         s.metallic = 0.0;
-        s.emissive = uFogCol * baseMist * 0.28;
-        s.ao = smoothstep(-1.0, 11.0, vWorld.y) * 0.55 + 0.45;
+        // Faint crisp cross-lit ridge bounce keeps nocturnal silhouette dramatically three-dimensional in live preview & trans-01
+        s.emissive = mix(shadowFace * 0.45, litSpur * 0.72, sideMoon * snowLine) + uFogCol * baseMist * 0.34;
+        s.ao = smoothstep(-1.0, 10.0, vWorld.y) * 0.55 + 0.45;
       `,
     });
     const rangeMesh = new THREE.Mesh(rangeGeo, rangeMat);
@@ -442,6 +430,8 @@ export const s02Strata = {
         uSunCol: stg.sharedUniforms.uSunCol,
         uFogCol: stg.sharedUniforms.uFogCol,
         uFogDensity: stg.sharedUniforms.uFogDensity,
+        uFogHeight: stg.sharedUniforms.uFogHeight,
+        uFogSunCol: stg.sharedUniforms.uFogSunCol,
         uShadowMap: stg.sharedUniforms.uShadowMap,
         uShadowMatrix: stg.sharedUniforms.uShadowMatrix,
         uTime: stg.sharedUniforms.uTime,
@@ -464,41 +454,11 @@ export const s02Strata = {
         in vec3 vWorld;
         in vec4 vReflCoord, vShadowCoord;
         uniform sampler2D uReflMap, uShadowMap;
-        uniform vec3 uCamPos, uSunDir, uSunCol, uFogCol;
-        uniform float uFogDensity, uTime, uDawn;
+        uniform vec3 uCamPos, uSunDir, uSunCol, uFogCol, uFogSunCol;
+        uniform float uFogDensity, uFogHeight, uTime, uDawn;
         out vec4 o;
         ${GLSL_MATH}
-        vec2 waveSlope(vec2 p, float t) {
-          vec2 g = vec2(0.0);
-          vec2 dirs[6];
-          dirs[0] = vec2(0.22, 0.975);
-          dirs[1] = vec2(-0.38, 0.925);
-          dirs[2] = vec2(0.64, 0.768);
-          dirs[3] = vec2(-0.71, 0.704);
-          dirs[4] = vec2(0.14, -0.99);
-          dirs[5] = vec2(-0.52, -0.854);
-          float freqs[6];
-          freqs[0] = 0.72; freqs[1] = 1.48; freqs[2] = 2.95;
-          freqs[3] = 5.6;  freqs[4] = 10.8; freqs[5] = 19.5;
-          float amps[6];
-          amps[0] = 0.011; amps[1] = 0.009; amps[2] = 0.007;
-          amps[3] = 0.0052; amps[4] = 0.0036; amps[5] = 0.0022;
-          float speeds[6];
-          speeds[0] = 0.75; speeds[1] = 1.12; speeds[2] = 1.55;
-          speeds[3] = 2.05; speeds[4] = 2.55; speeds[5] = 3.1;
-          for (int i = 0; i < 6; i++) {
-            float ph = dot(p, dirs[i]) * freqs[i] + t * speeds[i];
-            g += dirs[i] * cos(ph) * amps[i] * freqs[i];
-          }
-          // Fine animated capillary wind ripple breakup for glittering specular trail
-          float e = 0.09;
-          vec2 q = p * 1.15 + vec2(0.0, t * 0.24);
-          float n0 = mNoise2(q) * 0.65 + mNoise2(q * 3.1 - t * 0.42) * 0.35;
-          float nx = mNoise2(q + vec2(e, 0.0)) * 0.65 + mNoise2((q + vec2(e, 0.0)) * 3.1 - t * 0.42) * 0.35;
-          float nz = mNoise2(q + vec2(0.0, e)) * 0.65 + mNoise2((q + vec2(0.0, e)) * 3.1 - t * 0.42) * 0.35;
-          g += vec2(nx - n0, nz - n0) / e * 0.026;
-          return g;
-        }
+        ${GLSL_MEDIUM}
         void main() {
           vec3 toFrag = vWorld - uCamPos;
           float dist = length(toFrag);
@@ -506,32 +466,22 @@ export const s02Strata = {
           vec3 V = -rd;
           vec3 L = normalize(uSunDir);
 
-          // Distance-filtered ocean swells & capillary ripples (zero horizon salt-and-pepper stipple moire!)
-          float nearFade = smoothstep(108.0, 10.0, dist);
-          float capFade = smoothstep(54.0, 8.0, dist);
-          vec2 sl = waveSlope(vWorld.xz * 0.96, uTime) * mix(0.075, 0.68, nearFade * nearFade);
-          vec2 cap = vec2(
-            mNoise2(vWorld.xz * 3.2 + vec2(uTime * 0.35, -uTime * 0.62)) - 0.5,
-            mNoise2(vWorld.xz * 4.4 - vec2(uTime * 0.45, uTime * 0.70)) - 0.5
-          ) * 0.075 * capFade;
-          sl += cap;
+          vec2 sl = filteredWaveGrad(vWorld.xz, uTime, dist, 0.96) * mix(1.0, 1.32, smoothstep(68.0, 12.0, dist));
           vec3 N = normalize(vec3(-sl.x, 1.0, -sl.y));
 
-          // Preserve unmistakable crisp dark vertical mirror reflections of flanking basalt cliffs inside the fjord
+          float nearFade = smoothstep(108.0, 10.0, dist);
           vec2 rUv = vReflCoord.xy / max(vReflCoord.w, 1e-4);
           rUv += vec2(sl.x * 0.055, sl.y * 0.14) * mix(0.15, 0.85, nearFade);
           vec3 reflCol = texture(uReflMap, clamp(rUv, vec2(0.002), vec2(0.998))).rgb;
 
           float ndv = max(dot(N, V), 0.008);
           float fresnel = 0.16 + 0.84 * pow(1.0 - ndv, 3.2);
-          // Rich deep Nordic obsidian-teal fjord trough tone contrasting blazing warm amber solar track
-          vec3 deepWater = mix(vec3(0.004, 0.011, 0.024), vec3(0.005, 0.020, 0.030), uDawn);
+          vec3 deepWater = mix(vec3(0.004, 0.011, 0.024), vec3(0.005, 0.020, 0.032), uDawn) * beerAbsorb(vec3(0.28, 0.10, 0.06), 1.4 / max(ndv, 0.22));
 
-          // Soft 8-tap jittered PCF shadow darkening reflections naturally underneath cliff overhangs
           vec3 sp = vShadowCoord.xyz / max(vShadowCoord.w, 1e-5) * 0.5 + 0.5;
           float sh = 1.0;
           if (sp.x > 0.004 && sp.x < 0.996 && sp.y > 0.004 && sp.y < 0.996 && sp.z < 0.999) {
-            vec2 tx = 3.8 / vec2(textureSize(uShadowMap, 0));
+            vec2 tx = 8.0 / vec2(textureSize(uShadowMap, 0));
             float rot = mIgn(gl_FragCoord.xy) * 6.2831853;
             float acc = 0.0;
             for (int k = 0; k < 8; k++) {
@@ -540,69 +490,21 @@ export const s02Strata = {
               float d = texture(uShadowMap, sp.xy + vec2(cos(a), sin(a)) * r * tx).r;
               acc += sp.z - 0.0009 <= d ? 1.0 : 0.0;
             }
-            sh = mix(0.18, 1.0, acc / 8.0);
+            sh = mix(0.30, 1.0, acc / 8.0);
           }
 
-          // Filtered oceanic solar sparkle track down the calm dark mirror channel
-          vec3 H = normalize(L + V);
-          float ndh = max(dot(N, H), 0.0);
-          float expSharp = mix(220.0, 920.0, nearFade);
-          float diamond = pow(ndh, expSharp) * mix(2.4, 24.0, nearFade);
-          float glint = pow(ndh, 110.0) * 1.45;
-          vec3 glitter = uSunCol * (diamond + glint) * sh * mix(0.28, 1.25, uDawn);
-
+          vec3 glitter = uSunCol * sparkleGlint(N, L, V, dist, 580.0, 150.0) * sh * mix(0.28, 1.02, uDawn);
           vec3 col = mix(deepWater, reflCol * 0.88, fresnel) + glitter;
-          float fogAmt = clamp(1.0 - exp(-pow(dist * uFogDensity, 1.32)), 0.0, 0.86);
+          float fogAmt = heightFogFactor(uCamPos, vWorld, uFogDensity, uFogHeight, 0.0);
           float mu = max(dot(rd, L), 0.0);
-          vec3 fCol = mix(uFogCol, uSunCol * 0.45, pow(mu, 12.0) * 0.42);
-          col = mix(col, fCol, fogAmt);
+          vec3 fCol = mix(uFogCol, uFogSunCol, pow(mu, 10.0) * 0.52);
+          col = mix(col, fCol, fogAmt * 0.88);
           o = vec4(max(col, vec3(0.0)), 1.0);
         }`,
     });
     const water = new THREE.Mesh(waterGeo, waterMat);
     water.userData.noShadow = true;
     stg.add(water);
-
-    // Half-res depth-occluded volumetric crepuscular sun shafts composited right inside linear HDR prePost
-    const shaftRt = ctx.gfx.target({ scale: 0.5, type: THREE.HalfFloatType });
-    const compRt = ctx.gfx.target({ type: THREE.HalfFloatType });
-    const shaftPass = ctx.gfx.pass(
-      GLSL_MATH +
-        `
-        uniform sampler2D tDepth;
-        uniform vec2 uSunUv;
-        uniform vec3 uShaftCol;
-        uniform float uStrength;
-        void main() {
-          vec2 delta = (vUv - uSunUv) * (0.92 / 24.0);
-          vec2 uv = vUv - delta * mIgn(gl_FragCoord.xy);
-          float accum = 0.0;
-          float decay = 1.0;
-          for (int i = 0; i < 24; i++) {
-            uv -= delta;
-            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
-            float isSky = step(0.9975, texture(tDepth, uv).r);
-            accum += isSky * decay;
-            decay *= 0.925;
-          }
-          float asp = uRes.x / max(uRes.y, 1.0);
-          float dist = length((vUv - uSunUv) * vec2(asp, 1.0));
-          float radial = exp(-dist * 2.55);
-          float val = (accum / 24.0) * radial * uStrength;
-          o = vec4(uShaftCol * val, 1.0);
-        }`,
-      { tDepth: null, uSunUv: new THREE.Vector2(0.52, 0.44), uShaftCol: new THREE.Color(0xffb46e), uStrength: 0 }
-    );
-    const compPass = ctx.gfx.pass(
-      `
-      uniform sampler2D tScene, tShaft;
-      void main() {
-        vec4 s = texture(tScene, vUv);
-        vec3 g = texture(tShaft, vUv).rgb;
-        o = vec4(s.rgb + g, s.a);
-      }`,
-      { tScene: null, tShaft: null }
-    );
 
     const ov = ctx.overlay();
     const headline = ctx.text("Weight turns\ndust to stone.", {
@@ -634,9 +536,9 @@ export const s02Strata = {
     const gndAmbPre = new THREE.Color(0x050912);
     const gndAmbDay = new THREE.Color(0x0b162a);
     const fogPre = new THREE.Color(0x0d172a);
-    const fogDay = new THREE.Color(0x111e33);
-    const sunWorld = new THREE.Vector3();
-    const sunProj = new THREE.Vector3();
+    const fogDay = new THREE.Color(0x101e36);
+    const shaftColor = new THREE.Color(0xffbe74);
+    let shaftStrength = 0;
 
     return {
       update(s) {
@@ -654,12 +556,16 @@ export const s02Strata = {
         stg.setLight({
           dir: sunDir,
           color: sunCol,
-          intensity: lerp(1.35, 3.75, pDawn),
+          intensity: lerp(1.35, 3.85, pDawn),
           sky: skyAmbPre.clone().lerp(skyAmbDay, pDawn),
           ground: gndAmbPre.clone().lerp(gndAmbDay, pDawn),
           rim: sunCol,
           fogColor: fogPre.clone().lerp(fogDay, pDawn),
-          fogDensity: lerp(0.0048, 0.0028, pDawn),
+          fogDensity: lerp(0.0085, 0.0068, pDawn),
+          fogHeight: lerp(0.11, 0.095, pDawn),
+          fogSunColor: sunCol.clone().multiplyScalar(lerp(0.65, 1.05, pDawn)),
+          fogSunExp: 9.0,
+          fogSunStrength: lerp(0.32, 0.62, pDawn),
         });
 
         skyPass.u.uTime.value = s.t;
@@ -682,11 +588,8 @@ export const s02Strata = {
           target: [lerp(0.6, 0.25, pGlide), lerp(1.8, 6.8, pGlide), -38],
         });
 
-        sunWorld.copy(stg.cam.position).addScaledVector(stg.sharedUniforms.uSunDir.value, 140);
-        sunProj.copy(sunWorld).project(stg.cam);
-        shaftPass.u.uSunUv.value.set(sunProj.x * 0.5 + 0.5, sunProj.y * 0.5 + 0.5);
-        shaftPass.u.uShaftCol.value.copy(sunCol);
-        shaftPass.u.uStrength.value = lerp(0.02, 0.16, pDawn);
+        shaftColor.copy(sunCol);
+        shaftStrength = lerp(0.02, 0.19, pDawn);
 
         const qTitle = cue(s, 1, 0.16, 1.25, ease.out3);
         headline.show(qTitle, {
@@ -724,15 +627,7 @@ export const s02Strata = {
           forceDepth: true,
           onCustomDepth: drawColumnsDepth,
           bgPass: { render: (target) => renderSkyForCam(target, stg.cam) },
-          prePost(colorRt, depthTex) {
-            if (!depthTex || shaftPass.u.uStrength.value <= 0.01) return colorRt;
-            shaftPass.u.tDepth.value = depthTex;
-            shaftPass.render(shaftRt);
-            compPass.u.tScene.value = colorRt.texture;
-            compPass.u.tShaft.value = shaftRt.texture;
-            compPass.render(compRt);
-            return compRt;
-          },
+          shafts: { color: shaftColor, strength: shaftStrength, decay: 0.925, falloff: 2.55 },
           post: {
             ao: 0.74,
             aoRadius: 2.1,
@@ -763,10 +658,6 @@ export const s02Strata = {
         birdMat.dispose();
         waterGeo.dispose();
         waterMat.dispose();
-        ctx.gfx.free(shaftRt);
-        ctx.gfx.free(compRt);
-        shaftPass.dispose();
-        compPass.dispose();
         headline.dispose();
       },
     };

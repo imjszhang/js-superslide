@@ -518,6 +518,73 @@ export function createGfx(canvas, { headless = false } = {}) {
     );
   }
 
+  let shaftRt = null;
+  let shaftApplyRt = null;
+  let shaftPass = null;
+  let shaftApplyPass = null;
+  function ensureShafts() {
+    if (shaftRt) return;
+    const prevOwner = gfx.owner;
+    gfx.owner = null;
+    shaftRt = gfx.target({ scale: 0.5, type: THREE.HalfFloatType });
+    shaftApplyRt = gfx.target({ type: THREE.HalfFloatType });
+    gfx.owner = prevOwner;
+
+    shaftPass = gfx.pass(
+      `
+      uniform sampler2D tDepth;
+      uniform vec2 uSunUv;
+      uniform vec3 uShaftCol;
+      uniform float uStrength, uDecay, uDensity, uFalloff, uDepthCut;
+      float shIgn(vec2 p) {
+        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+      }
+      void main() {
+        vec2 delta = (vUv - uSunUv) * (uDensity / 24.0);
+        vec2 uv = vUv - delta * shIgn(gl_FragCoord.xy);
+        float accum = 0.0;
+        float weight = 1.0;
+        for (int i = 0; i < 24; i++) {
+          uv -= delta;
+          if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+          float skyMask = step(uDepthCut, texture(tDepth, uv).r);
+          accum += skyMask * weight;
+          weight *= uDecay;
+        }
+        float asp = uRes.x / max(uRes.y, 1.0);
+        float dist = length((vUv - uSunUv) * vec2(asp, 1.0));
+        float radial = exp(-dist * uFalloff);
+        o = vec4(uShaftCol * (accum / 24.0) * radial * uStrength, 1.0);
+      }`,
+      {
+        tDepth: null,
+        uSunUv: new THREE.Vector2(0.5, 0.5),
+        uShaftCol: new THREE.Color(0xffc278),
+        uStrength: 0,
+        uDecay: 0.925,
+        uDensity: 0.92,
+        uFalloff: 2.2,
+        uDepthCut: 0.9975,
+      }
+    );
+
+    shaftApplyPass = gfx.pass(
+      `
+      uniform sampler2D tA, tShaft;
+      void main() {
+        vec2 px = 1.5 / max(uRes, vec2(1.0));
+        vec3 g = texture(tShaft, vUv).rgb * 0.4
+          + texture(tShaft, clamp(vUv + vec2(px.x, px.y), 0.0, 1.0)).rgb * 0.15
+          + texture(tShaft, clamp(vUv + vec2(-px.x, px.y), 0.0, 1.0)).rgb * 0.15
+          + texture(tShaft, clamp(vUv + vec2(px.x, -px.y), 0.0, 1.0)).rgb * 0.15
+          + texture(tShaft, clamp(vUv + vec2(-px.x, -px.y), 0.0, 1.0)).rgb * 0.15;
+        vec4 base = texture(tA, vUv);
+        o = vec4(base.rgb + g, base.a);
+      }`,
+      { tA: null, tShaft: null }
+    );
+  }
+
   let aaRt = null;
   let fxaaPass = null;
   function ensureFxaa() {
@@ -597,6 +664,7 @@ export function createGfx(canvas, { headless = false } = {}) {
       ao = 0,
       aoRadius = 0.85,
       aoBias = 0.08,
+      shafts = null,
       aa = "none",
       time = 0,
     } = opts;
@@ -626,6 +694,28 @@ export function createGfx(canvas, { headless = false } = {}) {
       aoApplyPass.u.uStrength.value = ao;
       aoApplyPass.render(aoApplyRt);
       gradedSrc = aoApplyRt;
+    }
+
+    if (depth && shafts && (shafts.strength ?? 0) > 1e-4) {
+      ensureShafts();
+      const su = shafts.sunUv || [0.5, 0.5];
+      shaftPass.u.tDepth.value = depth;
+      shaftPass.u.uSunUv.value.set(su.x ?? su[0] ?? 0.5, su.y ?? su[1] ?? 0.5);
+      const sc = shafts.color;
+      if (sc?.isColor) shaftPass.u.uShaftCol.value.copy(sc);
+      else if (Array.isArray(sc)) shaftPass.u.uShaftCol.value.setRGB(sc[0], sc[1], sc[2], THREE.LinearSRGBColorSpace);
+      else if (sc != null) shaftPass.u.uShaftCol.value.set(sc);
+      shaftPass.u.uStrength.value = shafts.strength;
+      shaftPass.u.uDecay.value = shafts.decay ?? 0.925;
+      shaftPass.u.uDensity.value = shafts.density ?? 0.92;
+      shaftPass.u.uFalloff.value = shafts.falloff ?? 2.2;
+      shaftPass.u.uDepthCut.value = shafts.depthCut ?? 0.9975;
+      shaftPass.render(shaftRt);
+
+      shaftApplyPass.u.tA.value = gradedSrc.texture;
+      shaftApplyPass.u.tShaft.value = shaftRt.texture;
+      shaftApplyPass.render(shaftApplyRt);
+      gradedSrc = shaftApplyRt;
     }
 
     if (depth && aperture > 1e-4) {

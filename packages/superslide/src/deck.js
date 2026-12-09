@@ -189,6 +189,7 @@ export async function createDeck({
       s._wantDepth = Boolean(extra?.wantDepth);
       s.liveTarget = extra?.liveTarget ?? null;
       s.transP = extra?.transP ?? null;
+      s.isPreview = Boolean(extra?.isPreview);
       try {
         this.inst.render(out, s, extra || undefined);
       } finally {
@@ -200,6 +201,69 @@ export async function createDeck({
   const slots = scenes.map((def, idx) => new SceneSlot(def, idx));
   let cur = -1;
   let trans = null;
+  let previewCacheKey = "";
+  let renderingPreview = false;
+
+  function resolvePreviewSpec(slot) {
+    const raw = slot?.def?.livePreview;
+    if (!raw) return null;
+    const cfg = typeof raw === "string" ? { target: raw } : raw;
+    const ref = cfg.target;
+    let targetIdx = -1;
+    if (ref === "next") targetIdx = slot.i + 1;
+    else if (ref === "prev") targetIdx = slot.i - 1;
+    else if (typeof ref === "number") targetIdx = ref;
+    else if (typeof ref === "string") targetIdx = scenes.findIndex((sc) => sc.id === ref);
+    if (targetIdx < 0 || targetIdx >= slots.length || targetIdx === slot.i) return null;
+    return {
+      slot: slots[targetIdx],
+      beat: Math.max(0, Math.min(cfg.beat ?? 0, slots[targetIdx].s.n - 1)),
+      t: Math.max(0, cfg.t ?? 0),
+      live: Boolean(cfg.live),
+    };
+  }
+
+  async function ensurePreviewReady(slot) {
+    const spec = resolvePreviewSpec(slot);
+    if (!spec) return;
+    await spec.slot.init();
+    spec.slot.park(false);
+    previewCacheKey = "";
+  }
+
+  function renderPreviewTexture(slot, dt = 0) {
+    const spec = resolvePreviewSpec(slot);
+    if (!spec || renderingPreview || !spec.slot.ready || spec.slot.parked) return null;
+    const peer = spec.slot;
+    const key = `${peer.i}:${spec.beat}:${spec.t}:${rtB.width}x${rtB.height}`;
+    if (!spec.live && previewCacheKey === key) {
+      return rtB.texture;
+    }
+    renderingPreview = true;
+    try {
+      if (!spec.live || previewCacheKey !== `${peer.i}:live:${spec.beat}:${rtB.width}x${rtB.height}`) {
+        peer.reset(spec.beat, spec.beat > 0);
+        if (peer.inst.enter) peer.inst.enter(peer.s);
+        if (spec.t > 0) {
+          const stepDt = 1 / 60;
+          for (let acc = 0; acc < spec.t; acc += stepDt) {
+            peer.step(Math.min(stepDt, spec.t - acc));
+          }
+        } else {
+          peer.step(1e-4);
+        }
+      } else if (dt > 0) {
+        peer.s.t += dt;
+        peer.s.dt = dt;
+        peer.inst.update(peer.s);
+      }
+      peer.render(rtB, null);
+      previewCacheKey = spec.live ? `${peer.i}:live:${spec.beat}:${rtB.width}x${rtB.height}` : key;
+      return rtB.texture;
+    } finally {
+      renderingPreview = false;
+    }
+  }
   let black = 0;
   let blackTarget = 0;
   let autoPlay = false;
@@ -322,18 +386,61 @@ export async function createDeck({
   let lastHudColor = "";
 
   function resolveHud(slot) {
-    const cfg = slot.def.hud || {};
+    const rawCfg = slot.def.hud === "auto" ? { color: "auto" } : slot.def.hud || {};
+    const defaultAuto = hud === "auto";
     const beatDef = slot.def.beats[slot.s.beat] || {};
     const rawTxt =
       (slot.inst && slot.inst.page && slot.inst.page(slot.s)) ??
       beatDef.page ??
       `${slot.i + 1}`;
+    const rawColor = typeof rawCfg.color === "function" ? rawCfg.color(slot.s) : rawCfg.color;
     return {
       txt: rawTxt === false || rawTxt === null ? "" : String(rawTxt),
-      color: (typeof cfg.color === "function" ? cfg.color(slot.s) : cfg.color) || "#ffffff",
-      font: (typeof cfg.font === "function" ? cfg.font(slot.s) : cfg.font) || "monoMed",
-      alpha: cfg.alpha ?? 0.75,
+      color: rawColor || (defaultAuto ? "auto" : "#ffffff"),
+      lightColor: rawCfg.lightColor || "#f4f1ea",
+      darkColor: rawCfg.darkColor || "#14171d",
+      threshold: rawCfg.threshold ?? 0.46,
+      font: (typeof rawCfg.font === "function" ? rawCfg.font(slot.s) : rawCfg.font) || "monoMed",
+      alpha: rawCfg.alpha ?? 0.75,
     };
+  }
+
+  let hudProbeRt = null;
+  let hudProbePass = null;
+  const hudProbeBuf = new Uint8Array(4);
+  let hudAutoIsDark = false;
+  let hudProbeTick = 0;
+
+  function sampleHudCornerLuma(srcRt) {
+    if (!srcRt?.texture || typeof gfx.r?.readRenderTargetPixels !== "function") return null;
+    if (!hudProbeRt) {
+      const prevOwner = gfx.owner;
+      gfx.owner = null;
+      hudProbeRt = gfx.target({ w: 1, h: 1, type: THREE.UnsignedByteType });
+      hudProbePass = gfx.pass(
+        `
+        uniform sampler2D tA;
+        void main() {
+          float acc = 0.0;
+          for (int y = 0; y < 3; y++) {
+            float v = mix(0.024, 0.078, float(y) * 0.5);
+            for (int x = 0; x < 5; x++) {
+              float u = mix(0.895, 0.976, float(x) * 0.25);
+              vec3 c = texture(tA, vec2(u, v)).rgb;
+              acc += dot(c, vec3(0.2126, 0.7152, 0.0722));
+            }
+          }
+          float lum = clamp(acc / 15.0, 0.0, 1.0);
+          o = vec4(lum, lum, lum, 1.0);
+        }`,
+        { tA: null }
+      );
+      gfx.owner = prevOwner;
+    }
+    hudProbePass.u.tA.value = srcRt.texture;
+    hudProbePass.render(hudProbeRt);
+    gfx.r.readRenderTargetPixels(hudProbeRt, 0, 0, 1, 1, hudProbeBuf);
+    return hudProbeBuf[0] / 255;
   }
 
   function renderHud(out) {
@@ -343,10 +450,24 @@ export async function createDeck({
     const info = resolveHud(active);
     if (!info.txt) return;
 
-    if (info.font !== lastHudFont || info.color !== lastHudColor) {
+    let finalColor = info.color;
+    if (finalColor === "auto") {
+      if (headless || hudProbeTick++ % 3 === 0) {
+        const lum = sampleHudCornerLuma(out);
+        if (lum !== null) {
+          const hyst = headless ? 0 : 0.045;
+          hudAutoIsDark = hudAutoIsDark
+            ? lum >= info.threshold - hyst
+            : lum > info.threshold + hyst;
+        }
+      }
+      finalColor = hudAutoIsDark ? info.darkColor : info.lightColor;
+    }
+
+    if (info.font !== lastHudFont || finalColor !== lastHudColor) {
       lastHudFont = info.font;
-      lastHudColor = info.color;
-      hudLabel.style({ font: info.font, color: info.color });
+      lastHudColor = finalColor;
+      hudLabel.style({ font: info.font, color: finalColor });
     }
     if (info.txt !== lastHudText) {
       lastHudText = info.txt;
@@ -389,6 +510,7 @@ export async function createDeck({
     slots[from].s.exit = 0;
     slots[to].s.enter = 1;
     if (slots[from].inst.exit) slots[from].inst.exit(slots[from].s);
+    previewCacheKey = "";
     cur = to;
     trans = null;
     emit("move");
@@ -400,7 +522,15 @@ export async function createDeck({
   }
 
   function updateParkingAndPrefetch() {
-    slots.forEach((slot, idx) => slot.park(Math.abs(idx - cur) > 1));
+    const pvSpec = cur >= 0 ? resolvePreviewSpec(slots[cur]) : null;
+    const keepIdx = pvSpec ? pvSpec.slot.i : -1;
+    slots.forEach((slot, idx) => slot.park(idx !== keepIdx && Math.abs(idx - cur) > 1));
+    if (pvSpec && !pvSpec.slot.ready) {
+      pvSpec.slot.init().then(() => {
+        pvSpec.slot.park(false);
+        previewCacheKey = "";
+      }).catch(() => {});
+    }
     parkUnusedTransitions();
     const nextDef = scenes[cur + 1];
     if (nextDef && transSlots[nextDef.enterWith]) getTransition(nextDef.enterWith);
@@ -457,6 +587,8 @@ export async function createDeck({
       }
     } catch (err) {
       console.warn("[superslide] warm", slot.def.id, err?.message || err);
+    } finally {
+      previewCacheKey = "";
     }
     slot.reset(0);
     audio.quiet = false;
@@ -480,6 +612,7 @@ export async function createDeck({
       pw,
       ph
     );
+    previewCacheKey = "";
     gfx.q = quality;
     type.refresh();
     for (const slot of slots) {
@@ -545,6 +678,7 @@ export async function createDeck({
     type.beginFrame();
     let finalTarget = rtA;
     if (trans) {
+      previewCacheKey = "";
       const fromSlot = slots[trans.from];
       const toSlot = slots[trans.to];
       const rev = trans.reverse;
@@ -583,7 +717,12 @@ export async function createDeck({
       });
       finalTarget = rtOut;
     } else {
-      slots[cur].render(rtA, null);
+      const curSlot = slots[cur];
+      const previewTex = renderPreviewTexture(curSlot, curSlot.s.dt || 0);
+      curSlot.render(
+        rtA,
+        previewTex ? { liveTarget: previewTex, transP: null, isPreview: true } : null
+      );
     }
     renderHud(finalTarget);
     return finalTarget;
@@ -769,6 +908,7 @@ export async function createDeck({
       );
       await slots[idx].init();
       slots[idx].park(false);
+      await ensurePreviewReady(slots[idx]);
       slots[idx].reset(startBeat);
       for (let b = 0; b < startBeat; b++) {
         slots[idx].s.p[b] = 1;
@@ -796,6 +936,7 @@ export async function createDeck({
         const slot = slots[idx];
         await slot.init();
         slot.park(false);
+        await ensurePreviewReady(slot);
         trans = null;
         cur = idx;
         slot.reset(0);

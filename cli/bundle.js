@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
+import { buildDeckFontSubsets } from "./font-subset.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..");
@@ -104,9 +105,15 @@ export async function buildSingleFileHtml(deckDir, { outPath = null, minify = tr
 
   const fontDirs = config.inlineFonts !== false ? [ENGINE_FONTS_DIR, path.join(absDir, "fonts")] : [];
   const fontsMap = collectDataUris(fontDirs, fontExts);
+  const subset = await buildDeckFontSubsets(absDir, config.fontSubsets || []);
+  for (const w of subset.warnings) console.warn(w);
+  Object.assign(fontsMap, subset.dataUris);
   const assetsMap = collectDataUris([path.join(absDir, "assets")], assetExts);
 
-  const inlineScript = `<script>window.__FONTS=${JSON.stringify(fontsMap)};window.__ASSETS=${JSON.stringify(assetsMap)};</script>`;
+  const extraFacesScript = subset.faces.length
+    ? `window.__FONT_FACES=${JSON.stringify(subset.faces)};`
+    : "";
+  const inlineScript = `<script>window.__FONTS=${JSON.stringify(fontsMap)};${extraFacesScript}window.__ASSETS=${JSON.stringify(assetsMap)};</script>`;
   // Escape closing script tags defensively inside bundled JS
   const safeCode = code.replace(/<\/script>/gi, "<\\/script>");
 
@@ -125,6 +132,8 @@ export async function buildSingleFileHtml(deckDir, { outPath = null, minify = tr
     outPath: target,
     bytes: Buffer.byteLength(html, "utf8"),
     fontsCount: Object.keys(fontsMap).length,
+    subsetFonts: subset.results,
+    subsetWarnings: subset.warnings,
     assetsCount: Object.keys(assetsMap).length,
     config,
   };

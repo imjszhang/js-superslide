@@ -422,6 +422,101 @@ float aaGrid(vec2 coord, float halfWidth) {
 }
 `;
 
+/**
+ * Style-neutral optical medium & depth-interaction math (GLSL 300 es, self-contained):
+ * - `filteredWaveGrad`: distance-bandlimited 6-wave + capillary normal slope (eliminates horizon moire)
+ * - `sparkleGlint`: distance-stabilized dual-lobe solar/point specular trail for liquid/wet planes
+ * - `beerAbsorb`: physical Beer-Lambert spectral attenuation across thickness
+ * - `linearDepthOf` & `contactEdge`: soft intersection factor against scene depth for foam/glass/mist edges
+ * - `heightFogFactor`: analytical ray-integrated exponential height fog matching `stageShade()`
+ */
+export const GLSL_MEDIUM = `
+float _mdHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float _mdNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(_mdHash(i), _mdHash(i + vec2(1.0, 0.0)), u.x),
+    mix(_mdHash(i + vec2(0.0, 1.0)), _mdHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+vec2 filteredWaveGrad(vec2 xz, float time, float camDist, float scale) {
+  vec2 p = xz * max(scale, 0.05);
+  float dist = max(camDist, 0.0);
+  vec2 dirs[6];
+  dirs[0] = vec2(0.22, 0.975);
+  dirs[1] = vec2(-0.38, 0.925);
+  dirs[2] = vec2(0.64, 0.768);
+  dirs[3] = vec2(-0.71, 0.704);
+  dirs[4] = vec2(0.14, -0.990);
+  dirs[5] = vec2(-0.52, -0.854);
+  float freqs[6];
+  freqs[0] = 0.72; freqs[1] = 1.48; freqs[2] = 2.95;
+  freqs[3] = 5.60; freqs[4] = 10.8; freqs[5] = 19.5;
+  float amps[6];
+  amps[0] = 0.011; amps[1] = 0.009; amps[2] = 0.007;
+  amps[3] = 0.005; amps[4] = 0.0034; amps[5] = 0.002;
+  float speeds[6];
+  speeds[0] = 0.75; speeds[1] = 1.12; speeds[2] = 1.55;
+  speeds[3] = 2.05; speeds[4] = 2.55; speeds[5] = 3.10;
+  vec2 g = vec2(0.0);
+  // Attenuate each octave smoothly once its wavelength approaches sub-pixel horizon spacing
+  for (int i = 0; i < 6; i++) {
+    float nyq = 1.0 / (1.0 + pow(dist * freqs[i] * scale * 0.0085, 2.0));
+    float ph = dot(p, dirs[i]) * freqs[i] + time * speeds[i];
+    g += dirs[i] * cos(ph) * amps[i] * freqs[i] * nyq;
+  }
+  float capFade = smoothstep(56.0, 8.0, dist);
+  if (capFade > 1e-3) {
+    vec2 q = p * 3.1 + vec2(time * 0.34, -time * 0.60);
+    vec2 r = p * 4.5 - vec2(time * 0.44, time * 0.68);
+    g += vec2(_mdNoise(q) - 0.5, _mdNoise(r) - 0.5) * 0.08 * capFade;
+  }
+  return g;
+}
+float sparkleGlint(vec3 N, vec3 L, vec3 V, float camDist, float nearExp, float farExp) {
+  float nearT = smoothstep(108.0, 10.0, max(camDist, 0.0));
+  vec3 H = normalize(L + V);
+  float ndh = max(dot(normalize(N), H), 0.0);
+  float sharpExp = mix(farExp, nearExp, nearT);
+  float sharp = pow(ndh, sharpExp) * mix(2.2, 22.0, nearT);
+  float broad = pow(ndh, max(16.0, farExp * 0.48)) * 1.4;
+  return sharp + broad;
+}
+vec3 beerAbsorb(vec3 sigma, float thickness) {
+  return exp(-max(sigma, vec3(0.0)) * max(thickness, 0.0));
+}
+float linearDepthOf(sampler2D depthTex, vec2 uv, float nearP, float farP) {
+  float raw = texture(depthTex, clamp(uv, 0.0, 1.0)).r;
+  float zNdc = raw * 2.0 - 1.0;
+  return (2.0 * nearP * farP) / max(1e-4, farP + nearP - zNdc * (farP - nearP));
+}
+float contactEdge(float sceneLinearZ, float fragLinearZ, float range) {
+  float delta = max(0.0, sceneLinearZ - fragLinearZ);
+  return 1.0 - smoothstep(0.0, max(range, 1e-4), delta);
+}
+float heightFogFactor(vec3 camPos, vec3 worldPos, float density, float heightFalloff, float baseY) {
+  if (density <= 1e-5) return 0.0;
+  float dist = length(worldPos - camPos);
+  if (heightFalloff <= 1e-4) {
+    return clamp(1.0 - exp(-pow(dist * density, 1.18)), 0.0, 0.96);
+  }
+  float b = heightFalloff;
+  float y0 = clamp(abs(camPos.y - baseY), 0.0, 180.0);
+  float y1 = clamp(max(worldPos.y - baseY, 0.0), 0.0, 180.0);
+  float dy = y1 - y0;
+  float integral = abs(dy * b) < 1e-3
+    ? exp(-y0 * b)
+    : (exp(-y0 * b) - exp(-y1 * b)) / (dy * b);
+  return clamp(1.0 - exp(-dist * density * clamp(integral, 0.0, 4.0)), 0.0, 0.95);
+}
+`;
+
 export const FULLSCREEN_VERT = `precision highp float;
 in vec3 position;
 out vec2 vUv;

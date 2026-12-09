@@ -13,7 +13,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { buildSingleFileHtml, REPO_ROOT } from "./bundle.js";
+import { buildSingleFileHtml, loadDeckConfig, REPO_ROOT } from "./bundle.js";
+import { buildDeckFontSubsets, extractDeckCharacters, detectSubsetBackend } from "./font-subset.js";
 import { startDevServer } from "./dev-server.js";
 import { runCapture, runVerify } from "./headless.js";
 import { runExport } from "./export.js";
@@ -27,6 +28,8 @@ const BOOLEAN_FLAGS = new Set([
   "thumbs",
   "no-minify",
   "strict",
+  "previz",
+  "write",
   "verify",
   "no-adaptive",
   "help",
@@ -477,6 +480,24 @@ async function main() {
     return;
   }
 
+  if (cmd === "subset-fonts") {
+    const targetDir = path.resolve(pos[0] || "decks/showcase");
+    const cfg = await loadDeckConfig(targetDir);
+    const chars = extractDeckCharacters(targetDir, { cjkOnly: true });
+    const backend = await detectSubsetBackend();
+    console.log(`Deck "${path.basename(targetDir)}": ${[...chars].length} unique CJK/punct glyphs · backend=${backend?.name || "none"}`);
+    if (!cfg.fontSubsets?.length) {
+      console.log("  No `fontSubsets` entries configured in deck.config.js.");
+      return;
+    }
+    const res = await buildDeckFontSubsets(targetDir, cfg.fontSubsets, { writeToDeckFonts: Boolean(flags.write) });
+    for (const r of res.results) {
+      console.log(`  [OK] ${r.family} -> ${r.file} (${(r.bytes / 1024).toFixed(1)} KB, ${r.glyphs} glyphs, ${r.cached ? "cached" : r.backend})`);
+    }
+    for (const w of res.warnings) console.warn(`  [WARN] ${w}`);
+    return;
+  }
+
   if (cmd === "build") {
     if (flags.thumbs) {
       console.log("Capturing thumbnails via headless Chrome...");
@@ -489,6 +510,11 @@ async function main() {
     const kb = (res.bytes / 1024).toFixed(1);
     console.log(`Built single-file HTML: ${res.outPath} (${kb} KB)`);
     console.log(`  Inlined fonts: ${res.fontsCount}, assets: ${res.assetsCount}`);
+    if (res.subsetFonts?.length) {
+      for (const sf of res.subsetFonts) {
+        console.log(`  Subset font: ${sf.family} (${sf.file}, ${(sf.bytes / 1024).toFixed(1)} KB, ${sf.glyphs} glyphs)`);
+      }
+    }
     return;
   }
 

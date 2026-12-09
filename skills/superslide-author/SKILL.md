@@ -71,28 +71,31 @@ Read [references/craft.md](references/craft.md) for the **4 Visual Medium Modes*
 
 ---
 
-## 2. Cinema v2 Engine API Quick Reference
+## 2. Cinema v2.5 Engine API Quick Reference
 
 * **Unified 3D Stage (`ctx.stage(opts)`)**:
-  - `shadow: { size: 2048, extent: 20, near: 0.5, far: 90, dir: [x,y,z], target: [0,0,0], dist: 32, bias: 0.0008, radius: 2.0, auto: true }` — managed orthographic PCF shadow pass synced live into `stage.sharedUniforms`.
-  - `stage.setLight({ dir, color, intensity, sky, ground, rim, fogColor, fogDensity, shadowExtent, shadowTarget, shadowDist })` — animate lighting & mood dramatically across beats.
-  - `stage.material({ surface, displace, extraVert, extraFrag, attributes, varyings, instanced, uniforms }, matOpts)` — GLSL 300 es metallic-roughness GGX + analytic sky/horizon/ground IBL reflection + 12-tap Vogel-disk PCF shadow + backlit SSS + aerial haze. Fill fields on `Surface s` (`albedo`, `roughness`, `metallic`, `normal`, `emissive`, `ao`, `sss`, `sssCol`, `alpha`).
+  - `shadow: { size: 2048, extent: 20, near: 0.5, far: 90, dir: [x,y,z], target: [0,0,0], dist: 32, bias: 0.0008, radius: 2.0, auto: true }` — managed orthographic PCF shadow pass synced live into `stage.sharedUniforms` (set `mesh.userData.customDepth = true` + pass `onCustomDepth` for vertex-displaced meshes in both shadow and camera depth passes).
+  - `specularAA` (default `0.55`, override per-material) — automatic Kaplanyan geometric + surface-normal variance roughness filtering inside `stageShade()`, allowing crisp micro-relief with zero edge/glint shimmer.
+  - `fog: { color, density, height, base, sunColor, sunExp, sunStrength }` & `stage.setLight({ dir, color, intensity, sky, ground, rim, fogColor, fogDensity, fogHeight, fogBase, fogSunColor, fogSunExp, fogSunStrength, specularAA, ... })` — analytical height-stratified dual-tint atmospheric perspective keeping peaks crisp above misty valleys.
+  - `stage.material({ surface, displace, extraVert, extraFrag, attributes, varyings, instanced, specularAA, uniforms }, matOpts)` — GLSL 300 es metallic-roughness GGX + analytic sky/horizon/ground IBL + PCF shadow + backlit SSS + height haze. Custom keys in `uniforms` are auto-declared in GLSL.
+  - `stage.cameraBasis(camera, targetUniforms?)` — fills `uFw`, `uRt`, `uUp`, `uTan`, `uAsp`, `uCamPos` directly for sky/raymarch shaders (including mirrored planar reflection cameras).
   - `stage.reflection({ planeY: 0, scale: 0.5 })` — planar reflection helper exposing `uReflMap`, `uReflMatrix`, and `.render(hideMeshes, bgPassOrFn)`.
-  - `stage.render(out, s, { bgPass, prePost, forceDepth, onCustomDepth, post: { ao, aoRadius, aoBias, aperture, focusDist, maxBlur, exposure, bloom, threshold, halation, tone: "agx", aa: "fxaa", contrast, saturation, vignette, grain, ca, time } })` — `ao > 0` runs half-res depth-reconstructed bilateral SSAO (emissive-guarded) before DoF, bloom, halation, and AgX. Automatically publishes linear depth for depth-aware transitions (`s._wantDepth`).
+  - `stage.render(out, s, { bgPass, prePost, shafts, forceDepth, onCustomDepth, post: { ao, aoRadius, aoBias, aperture, focusDist, maxBlur, exposure, bloom, threshold, halation, tone: "agx", aa: "fxaa", contrast, saturation, vignette, grain, ca, time } })` — `ao > 0` runs emissive-guarded half-res bilateral SSAO; `shafts: { dir?, color?, strength, decay, density, falloff }` runs automatic half-res depth-occluded volumetric sun shafts before bloom/AgX.
 * **Style-Neutral GLSL Libraries (`"superslide"`)**:
-  - `GLSL_MATH` (preferred): `mIgn`, `mNoise2`, `mNoise3`, `mFbm2(p, oct)`, `mRidge2(p, oct)`, `mWarpFbm(p, str)`, `mVoronoi(p)`, `mTriplanarFbm(wp, wn, scale)`, `mPerturbNormal3(wp, wn, scale, str)`, `mAnisoGrain(p, stretch, warp)`, `aaLine(d, hw)`, `aaGrid(coord, hw)`.
-  - `GLSL_ATMOS`, `GLSL_OPTICS`, `GLSL_COLOR`, `GLSL_SDF`, `GLSL_HASH`, `GLSL_NOISE` (avoid defaulting to `stoneGrain` brick lines unless mortar masonry is truly essential and deeply weathered).
-* **High-Density Geometry (`"superslide"` / `geo.js`)**:
-  - `mergeGeometries(entries, { disposeInputs })` — collapse complex multi-part architectural/mechanical silhouettes into one draw call.
-  - `createInstancedField(baseGeo, mat, count, (i, cursor, api) => ..., { extraAttrs })` — render thousands of shadowed, varied GPU instances cleanly (`api.pos / rot / scale / attr`).
-  - `createParametricSurface(segU, segV, (u, v) => [x, y, z], { flipWinding })` — high-subdivision curved sheets, lenses, landscapes, ribbons with smooth normals.
-  - `seededRandom(seed)` — deterministic Mulberry32 PRNG across preview, verification, and MP4 export.
-* **Depth & Live-World Transitions (`"superslide"`)**:
-  - `createLiveTransition({ dur, linked: true, host: "A" | "B", handoffStart: 0.985, foley })` — renders peer scene first and injects its live texture at `s.liveTarget` + progress `s.transP` straight into the host scene's 3D world.
-  - `createDepthTransition({ dur, linked: true, frag, uniforms, onFrame, foley })` — provides `tA, tB, tDepthA, tDepthB`, `depthLinA(uv)`, `depthLinB(uv)`, `depthNormA(uv)`, `depthNormB(uv)`.
-  - `createSurfaceTransition`, `createShaderTransition`, `createCompositeTransition` (all accept `needsDepth`, `liveA`, `liveB`, `linked`).
-* **Typography & Kinetic Data**:
-  - `ctx.text()`, `fontCss(preset, size)`, `createSurfaceTexture({ ..., draw(c2d, { width, height, drawEngravedText, drawRollingCounter, drawScaleRuler, fontCss }) })`, `createTextSDF()`.
+  - `GLSL_MATH`: `mIgn`, `mNoise2`, `mNoise3`, `mFbm2(p, oct)`, `mRidge2(p, oct)`, `mWarpFbm(p, str)`, `mVoronoi(p)`, `mTriplanarFbm(wp, wn, scale)`, `mPerturbNormal3(wp, wn, scale, str)`, `mAnisoGrain(p, stretch, warp)`, `aaLine(d, hw)`, `aaGrid(coord, hw)`.
+  - `GLSL_MEDIUM`: `filteredWaveGrad(xz, time, camDist, scale)` (distance-bandlimited, moiré-free), `sparkleGlint(N, L, V, camDist, nearExp, farExp)`, `beerAbsorb(sigma, thickness)`, `linearDepthOf(depthTex, uv, near, far)`, `contactEdge(sceneZ, fragZ, range)`, `heightFogFactor(camPos, worldPos, density, heightFalloff, baseY)`.
+  - `GLSL_ATMOS`, `GLSL_OPTICS`, `GLSL_COLOR`, `GLSL_SDF`, `GLSL_HASH`, `GLSL_NOISE`.
+* **High-Density Geometry & Curved Typography (`"superslide"` / `geo.js`)**:
+  - `mergeGeometries(entries, { disposeInputs })`, `createInstancedField(baseGeo, mat, count, populate, { extraAttrs })`, `createParametricSurface(segU, segV, evalPoint, { flipWinding })`, `createSurfaceRibbon({ width, height, segU, segV, arc, wave, tiltX, evalPoint, normalOffset })`, `seededRandom(seed)`.
+* **Live Preview, Adaptive HUD & Depth Transitions (`"superslide"`)**:
+  - Scene option `livePreview: "next" | "prev" | "<id>" | { target, beat, t, live }` pre-renders the peer scene straight into `s.liveTarget` even while idle (`s.isPreview === true`), eliminating fake placeholder cavities and yielding pixel-locked `seamInDiff ≈ 0` entries into `createLiveTransition`.
+  - Scene or deck option `hud: "auto"` (or `hud: { color: "auto", lightColor, darkColor, threshold, alpha }`) probes bottom-right luminance on GPU and picks contrast-safe ink continuously across scenes and transitions.
+  - `createLiveTransition({ dur, linked: true, host: "A" | "B", handoffStart: 0.985, foley })`.
+  - `createDepthTransition({ dur, linked: true, field, frag, uniforms, onFrame, foley })` — when `field` defines `float depthField(vec2 uv)`, automatically injects `dtMaskAA(uv, thresh, spreadPx)`, `dtSoftShadow(uv, thresh, dirNorm, maxDistPx, maxSpreadPx)`, and `dtRimGlow(uv, thresh, innerPx, outerPx)`.
+* **Typography, Kinetic Data & CJK Subsetting**:
+  - Presets include `display`, `displayBold`, `text`, `textMed`, `textBold`, `mono`, `monoMed`, `serif`, `cjk`, `cjkMed`, `cjkBold`, `cjkDisplay`, `cjkSerif`, `cjkSerifBold` (preferring bundled `DeckCJK` / `DeckCJKSerif` subsets when supplied).
+  - Add `fontSubsets: [{ family: "DeckCJK", src: "./path/to/font.otf", weight: 700, cjkOnly: true }]` in `deck.config.js` (or run `node cli/superslide.js subset-fonts decks/<name> --write`) to extract only used characters and auto-inline cached `.woff2` subsets into `window.__FONTS` + `window.__FONT_FACES` (supports `subset-font`, `hb-subset`, or `pyftsubset`).
+  - Helpers: `ctx.text()`, `fontCss(preset, size)`, `createSurfaceTexture({ ..., draw(c2d, { width, height, drawEngravedText, drawRollingCounter, drawScaleRuler, fontCss }) })`, `createTextSDF()`.
 
 ---
 

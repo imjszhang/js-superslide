@@ -44,6 +44,9 @@ float depthNormA(vec2 uv) {
   float z = depthLinA(uv);
   return clamp((log(max(z, uNearA)) - log(max(uNearA, 1e-3))) / max(1e-3, log(max(uFarA, uNearA + 0.1)) - log(max(uNearA, 1e-3))), 0.0, 1.0);
 }
+float dtIgn(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
 float depthNormB(vec2 uv) {
   if (uHasDepthB < 0.5) return 1.0;
   float z = depthLinB(uv);
@@ -51,9 +54,53 @@ float depthNormB(vec2 uv) {
 }
 `;
 
+const DEPTH_FIELD_COMPOSITORS = `
+// 4-tap rotated-grid supersampled binary cutoff mask for clean anti-aliased depth edges
+float dtMaskAA(vec2 uv, float thresh, float spreadPx) {
+  vec2 px = (1.0 / max(uRes, vec2(1.0))) * spreadPx;
+  float m0 = step(thresh, depthField(uv + vec2( 0.375,  0.125) * px));
+  float m1 = step(thresh, depthField(uv + vec2(-0.125,  0.375) * px));
+  float m2 = step(thresh, depthField(uv + vec2(-0.375, -0.125) * px));
+  float m3 = step(thresh, depthField(uv + vec2( 0.125, -0.375) * px));
+  return (m0 + m1 + m2 + m3) * 0.25;
+}
+// 12-tap IGN-jittered directional drop shadow thrown by the surviving layer onto the revealed layer
+float dtSoftShadow(vec2 uv, float thresh, vec2 dirNorm, float maxDistPx, float maxSpreadPx) {
+  vec2 px = 1.0 / max(uRes, vec2(1.0));
+  float ign = dtIgn(gl_FragCoord.xy);
+  float acc = 0.0;
+  float wTot = 0.0;
+  for (int i = 0; i < 12; i++) {
+    float fi = (float(i) + ign) / 12.0;
+    float dPx = mix(2.0, maxDistPx, fi);
+    float spPx = mix(1.0, maxSpreadPx, fi);
+    float ang = float(i) * 2.39996323 + ign * 6.2831853;
+    vec2 ofs = dirNorm * dPx + vec2(cos(ang), sin(ang)) * spPx;
+    float w = 1.0 - fi * 0.72;
+    acc += step(thresh, depthField(uv + ofs * px)) * w;
+    wTot += w;
+  }
+  return acc / max(wTot, 1e-4);
+}
+// Smooth 8-tap dual-ring screen-space boundary glow (strictly hugs cleavage edges, never fills flat-Z slabs)
+float dtRimGlow(vec2 uv, float thresh, float innerPx, float outerPx) {
+  vec2 px = 1.0 / max(uRes, vec2(1.0));
+  float ring = 0.0;
+  for (int j = 0; j < 8; j++) {
+    float a = float(j) * 0.78539816;
+    vec2 o1 = vec2(cos(a), sin(a)) * innerPx * px;
+    vec2 o2 = vec2(cos(a + 0.3927), sin(a + 0.3927)) * outerPx * px;
+    ring += step(thresh, depthField(uv + o1)) * 0.65 + step(thresh, depthField(uv + o2)) * 0.35;
+  }
+  ring *= 0.125;
+  return smoothstep(0.06, 0.48, 1.0 - abs(ring * 2.0 - 1.0));
+}
+`;
+
 export function createDepthTransition({
   dur = 1.55,
   linked = true,
+  field = null,
   frag,
   uniforms = {},
   onFrame = null,
@@ -63,6 +110,7 @@ export function createDepthTransition({
   if (typeof frag !== "string" || !frag.trim()) {
     throw new Error("createDepthTransition requires a GLSL fragment shader body (`frag`).");
   }
+  const fieldBlock = typeof field === "string" && field.trim() ? `${field}\n${DEPTH_FIELD_COMPOSITORS}\n` : "";
 
   return {
     dur,
@@ -72,7 +120,7 @@ export function createDepthTransition({
     create(ctx) {
       const fb = getFallbackDepthTex();
       const pass = ctx.gfx.pass(
-        DEPTH_TRANSITION_HEADER + frag,
+        DEPTH_TRANSITION_HEADER + fieldBlock + frag,
         {
           tA: null,
           tB: null,
