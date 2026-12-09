@@ -57,14 +57,28 @@ function coeffVar(values) {
   return Math.sqrt(variance) / mean;
 }
 
+const BUILTIN_NEUTRAL_TRANSITIONS = new Set([
+  "fade",
+  "portal-in",
+  "portal-out",
+  "morph-rect",
+  "zoom-through",
+  "iris",
+]);
+
 /**
  * Static deck rhythm and transition variety analysis.
- * Flags uniform beat durations (slideshow cadence) and all-fade decks as advisory WARNs.
+ * Flags uniform beat durations (slideshow cadence) and all-fade decks as advisory WARNs,
+ * and reports custom theme-specific transitions.
  */
-export function analyzeDeckRhythm(scenesMeta = []) {
+export function analyzeDeckRhythm(scenesMeta = [], { registeredTransitions = null } = {}) {
+  const regSet = Array.isArray(registeredTransitions) ? new Set(registeredTransitions) : null;
   const beatDurations = [];
   const sceneDurations = [];
   const transitionCounts = {};
+  const customSet = new Set();
+  const unregisteredSet = new Set();
+  let customTransitionCount = 0;
   let nonFadeCount = 0;
   let maxConsecutiveFades = 0;
   let fadeStreak = 0;
@@ -84,12 +98,23 @@ export function analyzeDeckRhythm(scenesMeta = []) {
     if (i > 0) {
       const tr = sc.enterWith || "fade";
       transitionCounts[tr] = (transitionCounts[tr] || 0) + 1;
-      if (tr === "fade") {
+      const isUnregistered = regSet !== null && !regSet.has(tr);
+      if (isUnregistered) {
+        unregisteredSet.add(tr);
         fadeStreak++;
         if (fadeStreak > maxConsecutiveFades) maxConsecutiveFades = fadeStreak;
       } else {
-        fadeStreak = 0;
-        nonFadeCount++;
+        if (!BUILTIN_NEUTRAL_TRANSITIONS.has(tr)) {
+          customSet.add(tr);
+          customTransitionCount++;
+        }
+        if (tr === "fade") {
+          fadeStreak++;
+          if (fadeStreak > maxConsecutiveFades) maxConsecutiveFades = fadeStreak;
+        } else {
+          fadeStreak = 0;
+          nonFadeCount++;
+        }
       }
     }
   }
@@ -110,6 +135,11 @@ export function analyzeDeckRhythm(scenesMeta = []) {
   if (scenesMeta.length >= 4 && nonFadeRatio === 0) {
     warnings.push("All scene transitions use 'fade' — consider spatial carry transitions.");
   }
+  for (const missing of [...unregisteredSet].sort()) {
+    warnings.push(
+      `Unregistered transition "${missing}" falls back to "fade" — register it in mountDeck({ transitions }).`
+    );
+  }
 
   return {
     status: warnings.length ? "WARN" : "PASS",
@@ -119,6 +149,9 @@ export function analyzeDeckRhythm(scenesMeta = []) {
     sceneDurations,
     sceneCv,
     transitionCounts,
+    customTransitions: [...customSet].sort(),
+    customTransitionCount,
+    unregisteredTransitions: [...unregisteredSet].sort(),
     nonFadeRatio,
     maxConsecutiveFades,
     warnings,

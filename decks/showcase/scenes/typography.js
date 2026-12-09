@@ -3,7 +3,7 @@ import { createStatementScene } from "superslide/recipes";
 export const typography = createStatementScene({
   id: "typography",
   title: "GPU Typography",
-  enterWith: "flaps",
+  enterWith: "morph-rect",
   theme: "swissLight",
   backdrop: "radial",
   statements: [
@@ -18,7 +18,7 @@ export const typography = createStatementScene({
       style: "rise",
       by: "word",
       dur: 2.2,
-      note: "本页通过 flaps（机场翻页牌）转场进入，展示中英文混排、富文本高亮与逐字 GPU 动效。",
+      note: "本页通过 morph-rect 空间携带转场进入，展示中英文混排、富文本高亮与逐字 GPU 动效。",
     },
     {
       kicker: "02 / THREE-LAYER ARCHITECTURE",

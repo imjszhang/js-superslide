@@ -1,6 +1,6 @@
 /**
  * Closing Finale Slide:
- * - Entered via "line" transition (vertical squash into glowing horizontal string -> unfold)
+ * - Entered via "iris" neutral aperture transition
  * - Pays subtle homage to The Last Boring Slide with a clean SelectBox & 1-degree closing tilt!
  */
 
@@ -11,14 +11,14 @@ import { createEdgeTrigger } from "superslide/recipes";
 export const finale = {
   id: "finale",
   title: "Ready for Agents",
-  enterWith: "line",
+  enterWith: "iris",
   hud: { color: "#68707d", font: "monoMed", alpha: 0.85 },
   beats: [
     { dur: 2.0, hold: 3.5 },
     { dur: 3.2, hold: 6.0 },
   ],
   notes: [
-    "通过 line（光弦折叠）转场回到极简纯净的收尾画面。",
+    "通过 iris 径向光圈转场回到极简纯净的收尾画面。",
     "第二拍用 SelectBox 框住核心口号，并微微倾斜一度，向原版 The Last Boring Slide 致敬。",
   ],
   create(ctx) {

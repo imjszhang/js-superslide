@@ -21,19 +21,32 @@ test("analyzeDeckRhythm warns on uniform all-fade decks and passes varied decks"
   assert.equal(rFlat.beatCv, 0);
   assert.equal(rFlat.nonFadeRatio, 0);
   assert.equal(rFlat.maxConsecutiveFades, 3);
+  assert.equal(rFlat.customTransitionCount, 0);
+  assert.deepEqual(rFlat.customTransitions, []);
   assert.equal(rFlat.warnings.length, 2);
 
   const dynamicDeck = [
     { id: "s1", enterWith: "fade", beats: [{ dur: 0.8, hold: 0.4 }] },
-    { id: "s2", enterWith: "line", beats: [{ dur: 1.5, hold: 3.2 }] },
+    { id: "s2", enterWith: "morph-rect", beats: [{ dur: 1.5, hold: 3.2 }] },
     { id: "s3", enterWith: "portal-in", beats: [{ dur: 1.0, hold: 0.6 }, { dur: 2.2, hold: 4.0 }] },
-    { id: "s4", enterWith: "fold", beats: [{ dur: 1.4, hold: 2.8 }] },
+    { id: "s4", enterWith: "prism-wipe", beats: [{ dur: 1.4, hold: 2.8 }] },
   ];
   const rDyn = analyzeDeckRhythm(dynamicDeck);
   assert.equal(rDyn.status, "PASS");
   assert.ok(rDyn.beatCv >= 0.25);
   assert.equal(rDyn.nonFadeRatio, 1);
+  assert.equal(rDyn.customTransitionCount, 1);
+  assert.deepEqual(rDyn.customTransitions, ["prism-wipe"]);
   assert.equal(rDyn.warnings.length, 0);
+
+  // When registeredTransitions is supplied, unregistered names warn and don't count as custom
+  const rReg = analyzeDeckRhythm(dynamicDeck, {
+    registeredTransitions: ["fade", "morph-rect", "portal-in"],
+  });
+  assert.equal(rReg.status, "WARN");
+  assert.equal(rReg.customTransitionCount, 0);
+  assert.deepEqual(rReg.unregisteredTransitions, ["prism-wipe"]);
+  assert.ok(rReg.warnings.some((w) => w.includes('Unregistered transition "prism-wipe"')));
 });
 
 test("computeFrameEnergy and buildEnergyMap measure stillness and bursts accurately", () => {

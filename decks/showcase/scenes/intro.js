@@ -6,7 +6,7 @@ export const intro = createTitleScene({
   kicker: "WEBGL2 · THREE.JS · AGENT-FIRST PRESENTATION ENGINE",
   headline: "SuperSlide.\n为 Agent 而生的演示引擎",
   subtitle:
-    "单文件零依赖交付 · GPU 实例化动态排版 · 电影级 AgX/Bloom 后期 · 10 种原生着色器转场 · 内置 Headless 视觉自检闭环",
+    "单文件零依赖交付 · GPU 实例化动态排版 · 电影级 AgX/Bloom 后期 · 中性空间转场 + 自定义着色器转场工厂 · Headless 视觉自检闭环",
   theme: "editorialDark",
   backdrop: "aurora",
   selectHeadline: true,

@@ -15,6 +15,56 @@ import {
   FULLSCREEN_FRAG_HEAD,
 } from "./glsl.js";
 
+/**
+ * Create a ping-pong FBO pair for iterative GPU simulation (reaction-diffusion, fluids, trails).
+ */
+export function createPingPong(
+  gfx,
+  renderer,
+  {
+    scale = 1,
+    w = 0,
+    h = 0,
+    type = THREE.HalfFloatType,
+    filter = THREE.LinearFilter,
+    wrap = THREE.ClampToEdgeWrapping,
+    depth = false,
+  } = {}
+) {
+  let read = gfx.target({ scale, w, h, type, filter, wrap, depth });
+  let write = gfx.target({ scale, w, h, type, filter, wrap, depth });
+  return {
+    get read() {
+      return read;
+    },
+    get write() {
+      return write;
+    },
+    get texture() {
+      return read.texture;
+    },
+    swap() {
+      const tmp = read;
+      read = write;
+      write = tmp;
+      return this;
+    },
+    clear(color = 0, alpha = 0) {
+      for (const rt of [read, write]) {
+        renderer.setRenderTarget(rt);
+        renderer.setClearColor(color, alpha);
+        renderer.clear(true, depth, false);
+      }
+      renderer.setRenderTarget(null);
+      return this;
+    },
+    dispose() {
+      gfx.free(read);
+      gfx.free(write);
+    },
+  };
+}
+
 export function createGfx(canvas, { headless = false } = {}) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -196,6 +246,11 @@ export function createGfx(canvas, { headless = false } = {}) {
     copy(src, out) {
       copyPass.u.tA.value = src.texture || src;
       copyPass.render(out);
+    },
+
+    /** Create a ping-pong FBO pair for iterative GPU simulation (reaction-diffusion, fluids, trails). */
+    pingPong(opts = {}) {
+      return createPingPong(gfx, renderer, opts);
     },
 
     /** Synchronously measure average GPU frame time in milliseconds. */

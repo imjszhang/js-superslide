@@ -23,6 +23,7 @@ import { createViewport, Overlay } from "./viewport.js";
 import {
   Rect,
   SelectBox,
+  FocusMarker,
   SELECT_COLOR,
   projectRect,
   createCanvasTexture,
@@ -66,6 +67,7 @@ export async function createDeck({
     mouse,
     Rect,
     SelectBox,
+    FocusMarker,
     rectOf: projectRect,
     projectRect,
     createCanvasTexture,
@@ -235,6 +237,7 @@ export async function createDeck({
       to: scenes[targetIdx].id,
       dur: trans.dur,
       reverse,
+      foley: tr.def.foley || null,
     });
     if (exportRec) {
       exportRec.timeline.push({ t: exportRec.t, scene: scenes[targetIdx].id, beat });
@@ -598,6 +601,7 @@ export async function createDeck({
     audio,
     R: slots,
     scenes,
+    transitions: Object.keys(allTransitions),
     get cur() {
       return cur;
     },
@@ -881,6 +885,7 @@ export async function createDeck({
                 reverse: !!payload.reverse,
                 from: payload.from,
                 to: payload.to,
+                foley: payload.foley || null,
               });
             }
           : null;

@@ -91,33 +91,246 @@ function scaffoldNewDeck(name) {
   );
 
   fs.writeFileSync(
-    path.join(dir, "scenes", "cover.js"),
-    `import { createTitleScene } from "superslide/recipes";
+    path.join(dir, "transitions.js"),
+    `import { createShaderTransition, GLSL_COLOR } from "superslide";
 
-export const cover = createTitleScene({
-  id: "cover",
-  title: "${name}",
-  kicker: "SUPERSLIDE DECK",
-  headline: "Built for Agents.\\nRendered on GPU.",
-  subtitle: "Press Space or → to continue. Press N for speaker notes, O for overview.",
-  theme: "editorialDark",
-  backdrop: "aurora",
-  selectHeadline: true,
-  notes: [
-    "Opening title slide.",
-    "Introduce the topic and advance to the next slide."
-  ],
+/**
+ * Domain-specific transitions for ${name}.
+ * Replace or extend this with motion physics derived from your deck's visual medium.
+ */
+export const customSweep = createShaderTransition({
+  dur: 1.35,
+  frag:
+    GLSL_COLOR +
+    \`
+    void main() {
+      float k = smoothstep(0.0, 1.0, p);
+      float edge = mix(-0.15, 1.15, k);
+      float d = (vUv.x - edge) * uAsp;
+      float band = exp(-d * d * 42.0) * sin(3.14159265 * k);
+      vec3 a = toLin(texture(tA, vUv - vec2(band * 0.008, 0.0)).rgb);
+      vec3 b = toLin(texture(tB, vUv + vec2(band * 0.008, 0.0)).rgb);
+      float m = smoothstep(edge + 0.1, edge - 0.1, vUv.x);
+      vec3 col = mix(a, b, m) + vec3(0.95, 0.65, 0.25) * band * 0.22;
+      o = vec4(toSrgb(clamp(col, 0.0, 1.0)), 1.0);
+    }\`,
+  foley: {
+    pad: "air",
+    filter: "bandpass",
+    freq: [280, 1400, 420],
+    gain: 0.2,
+    hits: [{ sfx: "tick", at: 0.78, gain: 0.35, bus: "wet" }],
+  },
 });
+
+export const CUSTOM_TRANSITIONS = {
+  "custom-sweep": customSweep,
+};
+`
+  );
+
+  fs.writeFileSync(
+    path.join(dir, "scenes", "cover.js"),
+    `import { clamp, ease, GLSL_COLOR, GLSL_NOISE } from "superslide";
+
+export const cover = {
+  id: "cover",
+  title: ${JSON.stringify(name)},
+  enterWith: "fade",
+  hud: { color: "#94a3b8", font: "monoMed", alpha: 0.8 },
+  beats: [{ dur: 1.8, hold: 3.6 }],
+  notes: [
+    "Opening custom Layer 1 scene. Replace this placeholder surface with your domain visual world.",
+  ],
+  create(ctx) {
+    const bgPass = ctx.gfx.pass(
+      GLSL_COLOR +
+        GLSL_NOISE +
+        \`
+        void main() {
+          float asp = uRes.x / max(uRes.y, 1.0);
+          vec2 d = (vUv - 0.5) * vec2(asp, 1.0);
+          float r = length(d);
+          vec3 col = mix(vec3(0.06, 0.055, 0.05), vec3(0.015, 0.014, 0.013), smoothstep(0.0, 0.9, r));
+          col += vec3(0.95, 0.62, 0.2) * exp(-r * 3.8) * 0.08;
+          col += (hash12(gl_FragCoord.xy + fract(uTime) * 31.0) - 0.5) * 0.015;
+          o = vec4(toSrgb(clamp(col, 0.0, 1.0)), 1.0);
+        }\`,
+      {}
+    );
+
+    const ov = ctx.overlay();
+    const kicker = ctx.text("DOMAIN VISUAL WORLD · CUSTOM DECK", {
+      x: 960,
+      y: 320,
+      size: 24,
+      font: "monoMed",
+      color: "#f59e0b",
+      align: "center",
+      valign: "middle",
+      tracking: 0.14,
+    });
+    const headline = ctx.text(${JSON.stringify(name + ".\nInvent Your Medium.")}, {
+      x: 960,
+      y: 495,
+      size: 84,
+      font: "displayBold",
+      color: "#f8fafc",
+      align: "center",
+      valign: "middle",
+      leading: 1.12,
+      maxWidth: 1400,
+    });
+    const subtitle = ctx.text(
+      "Edit transitions.js and scenes/ to craft domain-native shaders, motion, and audio.",
+      {
+        x: 960,
+        y: 710,
+        size: 30,
+        font: "text",
+        color: "#cbd5e1",
+        align: "center",
+        valign: "middle",
+        maxWidth: 1200,
+      }
+    );
+    const marker = new ctx.FocusMarker({
+      style: "corners",
+      color: "#f59e0b",
+      corner: 24,
+      line: 2.4,
+    });
+    ov.add(kicker, headline, subtitle, marker);
+
+    return {
+      carry: () => headline,
+      update(s) {
+        bgPass.u.uTime.value = s.t;
+        kicker.show(clamp(s.p[0] * 1.8), { style: "fade" });
+        headline.show(s.p[0], {
+          by: "glyph",
+          stagger: 0.35,
+          style(g, out, { tin, ei, eo }) {
+            out.dy = (1 - ei) * 36 - eo * 28;
+            out.blur = (1 - ei + eo) * g.size * 0.18;
+            out.alpha = tin * (1 - eo);
+          },
+        });
+        subtitle.show(clamp(s.p[0] * 1.4 - 0.35), { style: "fade", by: "word", stagger: 0.25 });
+        marker.around(headline, 28).appear(ease.out3(clamp((s.p[0] - 0.35) * 2.0)));
+      },
+      render(out) {
+        bgPass.render(out);
+        ov.render(out);
+      },
+      dispose() {
+        bgPass.dispose();
+        marker.dispose();
+      },
+    };
+  },
+};
+`
+  );
+
+  fs.writeFileSync(
+    path.join(dir, "scenes", "stage.js"),
+    `import { clamp, ease, invLerp, spring } from "superslide";
+
+export const stage = {
+  id: "stage",
+  title: "Spatial Stage",
+  enterWith: "custom-sweep",
+  hud: { color: "#94a3b8", font: "monoMed", alpha: 0.8 },
+  beats: [
+    { dur: 1.0, hold: 1.4 },
+    { dur: 1.6, hold: 3.8 },
+  ],
+  notes: [
+    "Entered via custom-sweep from transitions.js. Demonstrates FocusMarker.chase across elements.",
+  ],
+  create(ctx) {
+    const bgPass = ctx.gfx.pass(
+      \`
+      void main() {
+        vec3 col = mix(vec3(0.03, 0.04, 0.07), vec3(0.015, 0.02, 0.035), vUv.y);
+        o = vec4(col, 1.0);
+      }\`,
+      {}
+    );
+
+    const ov = ctx.overlay();
+    const heading = ctx.text("Build Beyond Templates", {
+      x: 180,
+      y: 220,
+      size: 64,
+      font: "displayBold",
+      color: "#f8fafc",
+      maxWidth: 1300,
+    });
+    const itemA = ctx.text("01 / Custom Shader Transitions", {
+      x: 180,
+      y: 440,
+      size: 38,
+      font: "textMed",
+      color: "#e2e8f0",
+      maxWidth: 900,
+    });
+    const itemB = ctx.text("02 / Deterministic Physics & Audio", {
+      x: 180,
+      y: 570,
+      size: 38,
+      font: "textMed",
+      color: "#e2e8f0",
+      maxWidth: 900,
+    });
+    const marker = new ctx.FocusMarker({
+      style: "underline",
+      color: "#38bdf8",
+      line: 3.0,
+    });
+    ov.add(heading, itemA, itemB, marker);
+
+    return {
+      carry: () => itemA,
+      update(s) {
+        const k0 = spring(Math.max(0, s.p[0] * 1.6), 0.72, 16);
+        heading.y = 220 + (1 - k0) * 24;
+        heading.show(s.p[0], { style: "rise", by: "word", stagger: 0.3 });
+        itemA.show(invLerp(0.25, 0.9, s.p[0]), { style: "fade" });
+        itemB.show(invLerp(0.45, 1.0, s.p[0]), { style: "fade" });
+
+        marker
+          .chase(s.p[1], [
+            { t: 0, target: itemA, pad: 12 },
+            { t: 0.55, target: itemB, pad: 12 },
+          ])
+          .alpha(ease.out3(clamp(s.p[0] * 1.8 - 0.3)));
+      },
+      render(out) {
+        bgPass.render(out);
+        ov.render(out);
+      },
+      dispose() {
+        bgPass.dispose();
+        marker.dispose();
+      },
+    };
+  },
+};
 `
   );
 
   fs.writeFileSync(
     path.join(dir, "index.js"),
     `import { mountDeck, createSynthAudio } from "superslide";
+import { CUSTOM_TRANSITIONS } from "./transitions.js";
 import { cover } from "./scenes/cover.js";
+import { stage } from "./scenes/stage.js";
 
 mountDeck({
-  scenes: [cover],
+  scenes: [cover, stage],
+  transitions: CUSTOM_TRANSITIONS,
   makeAudio: () => createSynthAudio(),
 });
 `
@@ -259,7 +472,7 @@ async function main() {
       const r = report.rhythm;
       const cvStr = r.beatCv === null ? "n/a" : r.beatCv.toFixed(2);
       console.log(
-        `\nRhythm [${r.status}]: ${r.beatCount} beats · beatCV=${cvStr} · nonFade=${Math.round(r.nonFadeRatio * 100)}%`
+        `\nRhythm [${r.status}]: ${r.beatCount} beats · beatCV=${cvStr} · nonFade=${Math.round(r.nonFadeRatio * 100)}% · customTr=${r.customTransitionCount ?? 0}`
       );
       for (const w of r.warnings) console.log(`  [WARN] ${w}`);
     }
@@ -308,7 +521,7 @@ async function main() {
       `  Capture: ${res.frameFormat}${res.frameFormat === "jpeg" ? `(q=${res.jpegQuality})` : ""} · workers=${res.workers} · Shutter: ${res.shutterDeg}° · ${res.samples}x (blurred=${res.sampledFrames}, fastStill=${res.fastStillFrames}, subFrames=${res.totalSubSamples})`
     );
     console.log(
-      `  Audio: ${res.audio.hasScore ? "procedural score + " : ""}${res.audio.sfxCount} SFX (${(res.audio.bytes / 1024).toFixed(0)} KB WAV)`
+      `  Audio: ${res.audio.hasScore ? "procedural score + " : ""}${res.audio.sfxCount} SFX · ${res.audio.transitionCount || 0} transitions (${(res.audio.bytes / 1024).toFixed(0)} KB WAV)`
     );
     if (res.metaPath) console.log(`  Meta: ${res.metaPath}`);
     if (res.oracle) {

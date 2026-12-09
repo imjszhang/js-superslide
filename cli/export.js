@@ -95,7 +95,12 @@ function spawnSegmentEncoder(ffmpegBin, outFile, { fps, crf, preset, frameFormat
 
 async function writeExportWav(cdp, tempWav) {
   const audioInfo = await cdp.eval(`window.__deck.test.prepareExportAudio()`);
-  const hasAudio = audioInfo.hasScore || audioInfo.sfxCount > 0;
+  const hasAudio = Boolean(
+    audioInfo.hasScore ||
+      audioInfo.sfxCount > 0 ||
+      audioInfo.transitionCount > 0 ||
+      audioInfo.paramCount > 0
+  );
   if (hasAudio && audioInfo.bytes > 0) {
     const ws = fs.createWriteStream(tempWav);
     const chunkLen = 393216; // multiple of 3 bytes for clean base64 slices
@@ -424,7 +429,7 @@ export async function runExport(
     if (hasAudio) {
       if (!quiet) {
         console.log(
-          `Muxing H.264 + 48kHz stereo audio (${audioInfo.sfxCount} SFX, ${audioInfo.timelineCount} cue points)...`
+          `Muxing H.264 + 48kHz stereo audio (${audioInfo.sfxCount} SFX, ${audioInfo.transitionCount || 0} transitions, ${audioInfo.timelineCount} cue points)...`
         );
       }
       await runFfmpeg(

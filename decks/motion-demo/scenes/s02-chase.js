@@ -10,7 +10,7 @@ import { createBackdropPass, createEdgeTrigger } from "superslide/recipes";
 export const chaseScene = {
   id: "chase",
   title: "SelectBox Chase",
-  enterWith: "line",
+  enterWith: "morph-rect",
   hud: { color: "#8ba0c4", font: "monoMed", alpha: 0.75 },
   beats: [
     { dur: 1.0, hold: 0.7 },

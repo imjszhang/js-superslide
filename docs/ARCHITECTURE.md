@@ -10,7 +10,7 @@ This document explains the three-layer architecture inspired by "The Last Boring
 flowchart TD
     L3["Layer 3: CLI & Self-Check Loop<br/>dev / verify --strict (CDP + shader + legibility audit) / capture / build single-file HTML / export (180 deg shutter + Oracle)"]
     L2["Layer 2: Presentation Recipes, Themes & Physics<br/>Title, Statement, Split, Gallery, Metric, Timeline, Grid, Spotlight / 7 THEMES + theme-from-image / backdrops / motion.js"]
-    L1["Layer 1: SuperSlide Core Runtime<br/>gfx (WebGL2 + 6-mip Bloom + AgX + linear shutter) · TextBlock (CJK + in3D + inspect) · Deck State Machine · 13 Transitions · Audio DSP"]
+    L1["Layer 1: SuperSlide Core Runtime<br/>gfx (WebGL2 + 6-mip Bloom + AgX + pingPong + linear shutter) · TextBlock (CJK + custom glyph fn + in3D + inspect) · Deck State Machine · 6 Neutral Transitions + Custom Factories · Audio DSP"]
 
     L3 --> L2
     L2 --> L1
@@ -19,7 +19,7 @@ flowchart TD
 
 ### Why Three Layers?
 
-1. **Layer 1 (`superslide`)** provides rock-solid GPU infrastructure: managed FBOs & VRAM parking, shader pre-warming (`warmAll`), adaptive resolution scaling (`1.0 → 0.84 → 0.70 → 0.58`), GPU instanced typography with CJK line-wrapping & automated legibility telemetry, 13 spatial GPU transitions, deterministic `f(t)` physics (`motion.js`), procedural Web Audio with sidechain ducking, and linear-light GPU shutter accumulation.
+1. **Layer 1 (`superslide`)** provides rock-solid GPU infrastructure: managed FBOs, `pingPong()` simulation targets & VRAM parking, shader pre-warming (`warmAll`), adaptive resolution scaling (`1.0 → 0.84 → 0.70 → 0.58`), GPU instanced typography with CJK line-wrapping, custom `show()` glyph callbacks & automated legibility telemetry, 6 neutral spatial transitions plus `createShaderTransition` / `createCompositeTransition` custom transition factories, theme-agnostic `FocusMarker`, deterministic `f(t)` physics (`motion.js`), procedural Web Audio with sidechain ducking & custom transition Foley, and linear-light GPU shutter accumulation.
 2. **Layer 2 (`superslide/recipes`)** gives AI agents 8 reversible presentation builders (`createTitleScene`, `createStatementScene`, `createSplitScene`, `createGalleryScene`, `createMetricScene`, `createTimelineScene`, `createGridScene`, `createSpotlightScene`), 7 curated themes (`THEMES`), and procedural GLSL backdrops—covering ~80% of slides cleanly while leaving Layer 1 open as a raw Three.js / GLSL escape hatch.
 3. **Layer 3 (`cli/`)** closes the verification loop: `verify --strict` catches JS/WebGL/shader errors plus 2D/3D text legibility & safe-frame defects, `build --thumbs` emits a zero-dependency offline single-file `.html`, and `export --verify` renders multi-worker MP4s with real 180° shutter motion blur and automated audio/motion Oracle checks.
 
@@ -33,7 +33,7 @@ Every slide implements the reversible Scene contract:
 export const mySlide = {
   id: "my-slide",           // URL hash ID and snapshot key
   title: "Slide Title",     // Shown in overview grid & presenter notes window
-  enterWith: "morph-rect",  // Any key from BUILTIN_TRANSITIONS (10 spatial + 3 carry)
+  enterWith: "morph-rect",  // Any key from BUILTIN_TRANSITIONS (6 neutral) or custom deck transitions
   hud: { color: "#ffffff", font: "monoMed", alpha: 0.75 }, // or false to hide
   beats: [
     { dur: 2.2, delay: 0, hold: 3.5, page: "1" },
@@ -42,7 +42,7 @@ export const mySlide = {
   notes: ["Beat 1 speaker notes", "Beat 2 speaker notes"],
 
   create(ctx) {
-    // ctx: { THREE, gfx, view, type, audio, mouse, Rect, SelectBox, rectOf,
+    // ctx: { THREE, gfx, view, type, audio, mouse, Rect, SelectBox, FocusMarker, rectOf,
     //        createCanvasTexture, createTextSDF, overlay, text, sfx, asset,
     //        snapshots, deck, headless }
     return {
@@ -57,8 +57,7 @@ export const mySlide = {
       // Optional spatial & interactive hooks:
       pointer(type, px, py, s) {}, // Return true on "down" to capture drag
       page(s) {},                  // Dynamic HUD page label override
-      carry(s, side) {},           // Element rect/circle for morph-rect / zoom-through / iris
-      anchor(s) {},                // { x, y, size, angle } landing target for "fold"
+      carry(s, side) {},           // Element rect/circle for morph-rect / zoom-through / iris / custom shader transitions
       portal: {
         in(s) {},                  // { c: [tl,tr,br,bl], a, shade } clip-space quad
         out(s) {},
@@ -70,7 +69,7 @@ export const mySlide = {
 
 ---
 
-## 3. Built-in Transitions (`superslide/transitions`)
+## 3. Built-in Neutral Transitions & Custom Factories (`superslide/transitions`)
 
 | Name | Duration | Visual Effect | Scene Protocol |
 |---|---:|---|---|
@@ -80,13 +79,9 @@ export const mySlide = {
 | `iris` | 1.4s | Radial iris wipe anchored on scene focal target | Optional `carry(s)` hook |
 | `portal-in` | 3.2s | Outgoing slide projects onto a 3D quad inside incoming slide (homography + mipmap AA) | Optional `incoming.portal.in(s)` |
 | `portal-out` | 2.8s | Incoming slide emerges from a 3D quad inside outgoing slide | Optional `outgoing.portal.out(s)` |
-| `fold` | 3.4s | Outgoing slide folds into a 3D origami paper boat and flies into place | Optional `incoming.anchor(s)` |
-| `wash` | 2.6s | Wave washes over glass and drains into rivulets | None |
-| `flaps` | 2.6s | Split-flap departure board flip across grid tiles | None |
-| `slam` | 1.9s | Heavy card slam with camera shake and dust ring | None |
-| `daybreak` | 3.4s | Luminous bokeh light particles dissolving into the next slide | None |
-| `line` | 2.4s | Vertical squash into a glowing string, then unfold | None |
-| `tear` | 2.8s | Paper tears vertically down center with curling flaps | None |
+
+### Custom Theme-Specific Transitions
+Use `createShaderTransition({ dur, frag, uniforms, onFrame, foley })` or `createCompositeTransition({ dur, setup, render, start, dispose, foley })` and register them via `mountDeck({ scenes, transitions: { "my-tr": myTr } })`. Custom transitions automatically receive `tA`, `tB`, `p`, `uAsp`, `uCarryA`, `uCarryB`, and declarative or programmatic `foley`.
 
 ---
 

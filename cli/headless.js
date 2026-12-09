@@ -305,13 +305,15 @@ export async function runVerify(
       `window.__deck.test.rendererInfo ? window.__deck.test.rendererInfo() : null`
     );
 
-    const scenesMeta = await browser.cdp.eval(`
-      window.__deck.scenes.map(s => ({
+    const { scenesMeta, registeredTransitions } = await browser.cdp.eval(`({
+      registeredTransitions: Array.isArray(window.__deck.transitions) ? window.__deck.transitions : null,
+      scenesMeta: window.__deck.scenes.map(s => ({
         id: s.id,
         title: s.title,
         enterWith: s.enterWith || "fade",
         beats: s.beats.map(b => ({ dur: b.dur, delay: b.delay || 0, hold: b.hold ?? 2 }))
       }))
+    })
     `);
 
     const sceneResults = [];
@@ -386,7 +388,7 @@ export async function runVerify(
     const legFailCount = sceneResults.reduce((acc, s) => acc + (s.legibility?.failCount || 0), 0);
     const legWarnCount = sceneResults.reduce((acc, s) => acc + (s.legibility?.warnCount || 0), 0);
     const legStatus = legFailCount > 0 ? "FAIL" : legWarnCount > 0 ? "WARN" : "PASS";
-    const rhythm = analyzeDeckRhythm(scenesMeta);
+    const rhythm = analyzeDeckRhythm(scenesMeta, { registeredTransitions });
 
     const report = {
       deckDir: absDir,

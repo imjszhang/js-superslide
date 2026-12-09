@@ -1,20 +1,20 @@
 /**
  * Procedural Ocean Horizon Scene:
- * - Entered via the 3D Origami Paper-Boat Fold ("fold") transition!
- * - Implements anchor(s) so the folded paper boat lands exactly onto the sea horizon.
+ * - Entered via custom `createShaderTransition` ("horizon-sweep").
+ * - Showcases a linear-HDR GLSL sunset sea shader combined with crisp Overlay typography.
  */
 
 import * as THREE from "three";
-import { clamp, ease, GLSL_NOISE, GLSL_COLOR } from "superslide";
+import { clamp, GLSL_NOISE, GLSL_COLOR } from "superslide";
 
 export const horizon = {
   id: "horizon",
-  title: "Origami Fold & Anchor",
-  enterWith: "fold",
+  title: "Custom Shader Transition",
+  enterWith: "horizon-sweep",
   hud: { color: "#f6ebd8", font: "monoMed", alpha: 0.8 },
-  beats: [{ dur: 2.6, delay: 1.2, hold: 4.0 }],
+  beats: [{ dur: 2.6, delay: 0.6, hold: 4.0 }],
   notes: [
-    "上一页通过 fold 转场被实时折叠成 3D 纸船，并依靠本页暴露的 anchor() 协议精准降落到海面坐标。",
+    "上一页通过 createShaderTransition 自定义的 horizon-sweep 暖色地平线扫光转场进入，演示如何按主题发明专属转场。",
   ],
   create(ctx) {
     const seaPass = ctx.gfx.pass(
@@ -58,7 +58,7 @@ export const horizon = {
     );
 
     const ov = ctx.overlay();
-    const kicker = ctx.text("03 / SPATIAL TRANSITION PROTOCOL", {
+    const kicker = ctx.text("03 / CUSTOM TRANSITION FACTORY", {
       x: 130,
       y: 130,
       size: 26,
@@ -66,7 +66,7 @@ export const horizon = {
       color: "#ffd199",
       tracking: 0.12,
     });
-    const head = ctx.text("转场不是特效贴片，\n而是场景之间的空间连续性。", {
+    const head = ctx.text("转场不是固定模板，\n而是每个主题自创的视觉语法。", {
       x: 130,
       y: 230,
       size: 74,
@@ -76,7 +76,7 @@ export const horizon = {
       maxWidth: 1400,
     });
     const note = ctx.text(
-      "fold 转场读取场景暴露的 anchor(s) 坐标，将上一页折叠为真实阴影纸船并精准落位海面。",
+      "createShaderTransition() 让模型用几行 GLSL + 声明式 Foley 即可为当前主题发明专属转场。",
       {
         x: 130,
         y: 940,
@@ -89,18 +89,10 @@ export const horizon = {
     ov.add(kicker, head, note);
 
     return {
-      anchor(s) {
-        return {
-          x: 960,
-          y: 678 - Math.sin((s?.t || 0) * 1.8) * 5,
-          size: 260,
-          angle: Math.sin((s?.t || 0) * 1.3) * 0.03,
-        };
-      },
       update(s) {
         seaPass.u.uTime.value = s.t;
         seaPass.u.uMouse.value.set(s.mouse.x, s.mouse.y);
-        seaPass.u.uBoat.value = ease.out3(clamp((s.enter - 0.88) / 0.12));
+        seaPass.u.uBoat.value = 0;
         kicker.show(clamp(s.p[0] * 1.6), { style: "fade", by: "glyph", stagger: 0.25 });
         head.show(s.p[0], { style: "rise", by: "word", stagger: 0.35 });
         note.show(clamp(s.p[0] * 1.4 - 0.3), { style: "blur", by: "line", stagger: 0.3 });

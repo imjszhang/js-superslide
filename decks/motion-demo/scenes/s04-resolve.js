@@ -1,6 +1,6 @@
 /**
- * Scene 04 — Origami Fold Anchor & Calm Resolve:
- * - Entered via `fold` landing squarely at `anchor(s)`.
+ * Scene 04 — Zoom-Through & Calm Resolve:
+ * - Entered via `zoom-through` neutral transition.
  * - Settles with a calm `SelectBox.chase` lock onto the closing CTA and a quiet reading hold.
  */
 
@@ -10,11 +10,11 @@ import { createEdgeTrigger } from "superslide/recipes";
 export const resolve = {
   id: "resolve",
   title: "Quiet Resolve",
-  enterWith: "fold",
+  enterWith: "zoom-through",
   hud: { color: "#68707d", font: "monoMed", alpha: 0.8 },
   beats: [{ dur: 1.5, delay: 1.5, hold: 2.2 }],
   notes: [
-    "通过 fold 纸船转场承接上一个 3D 场景，并在安静的高对比浅色画布上用 SelectBox.chase 定格收尾。",
+    "通过 zoom-through 转场承接上一个 3D 场景，并在安静的高对比浅色画布上用 SelectBox.chase 定格收尾。",
   ],
   create(ctx) {
     const ov = ctx.overlay();

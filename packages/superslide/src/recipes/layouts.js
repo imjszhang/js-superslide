@@ -254,7 +254,7 @@ export function createSplitScene({
   leftTheme = "cinemaWarm",
   rightTheme = "blueprint",
   initialSplit = 0.5,
-  enterWith = "tear",
+  enterWith = "morph-rect",
   notes = [],
 } = {}) {
   const thL = resolveTheme(leftTheme);

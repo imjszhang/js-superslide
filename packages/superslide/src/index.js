@@ -12,6 +12,7 @@ export { createViewport, Overlay } from "./viewport.js";
 export {
   Rect,
   SelectBox,
+  FocusMarker,
   SELECT_COLOR,
   projectRect,
   createCanvasTexture,

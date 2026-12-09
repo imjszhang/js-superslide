@@ -9,6 +9,7 @@ import {
   createTimelineScene,
   createGridScene,
   createSpotlightScene,
+  createSplitScene,
 } from "../packages/superslide/src/recipes/index.js";
 
 test("formatMetricValue handles integers, decimals, custom range, and strings", () => {
@@ -88,4 +89,7 @@ test("presentation recipe factories emit valid interactive scene descriptors", (
   }
   assert.equal(timeline.beats.length, 2);
   assert.equal(spot.beats.length, 2);
+
+  const split = createSplitScene({ id: "sp" });
+  assert.equal(split.enterWith, "morph-rect");
 });

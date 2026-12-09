@@ -459,8 +459,15 @@ test("PAD_LIBRARY and getPadData synthesize and cache all 17 textures", () => {
   clearPadCache();
 });
 
-test("scheduleTransitionFoley schedules all 13 transitions + reverse + ducking cleanly", () => {
-  assert.equal(TRANSITION_FOLEY_NAMES.length, 13);
+test("scheduleTransitionFoley schedules all 6 neutral transitions + custom foley + reverse + ducking cleanly", () => {
+  assert.deepEqual(TRANSITION_FOLEY_NAMES, [
+    "fade",
+    "portal-in",
+    "portal-out",
+    "morph-rect",
+    "zoom-through",
+    "iris",
+  ]);
   const ctx = makeRichMockContext();
   const master = ctx.createGain();
   const trBus = ctx.createGain();
@@ -509,16 +516,63 @@ test("scheduleTransitionFoley schedules all 13 transitions + reverse + ducking c
     h.free();
   }
 
+  // Custom declarative foley + ducking
+  const decl = scheduleTransitionFoley(
+    ctx,
+    { trBus, hallSend, roomSend },
+    helpers,
+    {
+      name: "prism-wipe",
+      dur: 1.35,
+      reverse: false,
+      t0: 0.15,
+      seed: 17,
+      foley: {
+        pad: "pink",
+        filter: "bandpass",
+        freq: [350, 1800, 500],
+        gain: 0.25,
+        tone: { pad: "glass", harm: 12, gain: 0.1 },
+        hits: [{ sfx: "select", at: 0.7, gain: 0.35 }],
+        duck: { at: 0.25, profile: { depth: 0.5, attack: 0.02, hold: 0.04, release: 0.25 } },
+      },
+    }
+  );
+  assert.ok(decl.end > 1.5);
+  decl.free();
+
+  // Custom function foley
+  let fnCalled = false;
+  const fnHandle = scheduleTransitionFoley(
+    ctx,
+    { trBus, hallSend, roomSend },
+    helpers,
+    {
+      name: "custom-fn",
+      dur: 1.2,
+      reverse: false,
+      t0: 0.2,
+      seed: 21,
+      foley: ({ noiseSweep, hitAt }) => {
+        fnCalled = true;
+        noiseSweep("brown", "lowpass", [[0, 0], [0.5, 0.3], [1, 0]], [[0, 120], [1, 600]]);
+        hitAt("chime", 0.6, { g: 0.3 });
+      },
+    }
+  );
+  assert.equal(fnCalled, true);
+  fnHandle.free();
+
   const rev = scheduleTransitionFoley(
     ctx,
     { trBus, hallSend, roomSend },
     helpers,
-    { name: "slam", dur: 1.4, reverse: true, t0: 0.2, seed: 99 }
+    { name: "portal-in", dur: 1.4, reverse: true, t0: 0.2, seed: 99 }
   );
   assert.ok(rev.end > 1.5);
   rev.free();
 
-  assert.ok(ducks.length >= 5, `expected duck cues for heavy transitions, got ${ducks.length}`);
+  assert.ok(ducks.length >= 3, `expected duck cues for portal-in, zoom-through, and declarative duck, got ${ducks.length}`);
   assert.ok(ctx.nodes.some((n) => n.kind === "source" && n.startedAt !== null));
   assert.ok(ctx.nodes.some((n) => n.kind === "panner" && n.pan.ops.length > 0));
 });
@@ -579,8 +633,19 @@ test("renderAudioMix integrates transitionEvents and paramEvents with ducking an
       timeline: [{ t: 0, scene: "s1", beat: 0 }, { t: 1.5, scene: "s2", beat: 0 }],
       sfxEvents: [{ t: 0.2, name: "click", opts: { gain: 0.5 } }],
       transitionEvents: [
-        { t: 0.4, name: "slam", dur: 1.2, reverse: false },
-        { t: 1.8, name: "morph-rect", dur: 1.1, reverse: false },
+        { t: 0.4, name: "zoom-through", dur: 1.2, reverse: false },
+        {
+          t: 1.8,
+          name: "prism-wipe",
+          dur: 1.1,
+          reverse: false,
+          foley: {
+            pad: "pink",
+            freq: [300, 1500, 420],
+            gain: 0.2,
+            hits: [{ sfx: "select", at: 0.7, gain: 0.3 }],
+          },
+        },
       ],
       paramEvents: [
         { t: 0.1, name: "wind", value: 0.6 },
@@ -595,13 +660,13 @@ test("renderAudioMix integrates transitionEvents and paramEvents with ducking an
     const ac = captured.contexts[0];
     const sources = ac.nodes.filter((n) => n.kind === "source");
     const panners = ac.nodes.filter((n) => n.kind === "panner");
-    assert.ok(sources.length >= 15, `expected foley + ambient sources, got ${sources.length}`);
+    assert.ok(sources.length >= 10, `expected foley + ambient sources, got ${sources.length}`);
     assert.ok(panners.length >= 3, `expected stereo panners, got ${panners.length}`);
 
     const duckGain = ac.nodes.find(
       (n) => n.kind === "gain" && n.gain.ops.some((o) => o.op === "lin" && o.v <= 0.5)
     );
-    assert.ok(duckGain, "expected slam transition ducking on music bus");
+    assert.ok(duckGain, "expected zoom-through transition ducking on music bus");
 
     assert.equal(String.fromCharCode(...wav.slice(0, 4)), "RIFF");
     const view = new DataView(wav.buffer);

@@ -1,9 +1,9 @@
 /**
- * Transition Foley Scheduler for all 13 SuperSlide transitions (10 spatial + 3 carry).
+ * Transition Foley Scheduler for neutral spatial transitions + custom user transitions.
  * Context-agnostic: runs identically on live AudioContext and offline OfflineAudioContext.
  */
 
-import { clamp, lerp } from "../math.js";
+import { clamp } from "../math.js";
 import { xorshift } from "./dsp.js";
 import { PAD_LIBRARY, harm } from "./pads.js";
 
@@ -11,27 +11,12 @@ export const TRANSITION_FOLEY_NAMES = [
   "fade",
   "portal-in",
   "portal-out",
-  "fold",
-  "wash",
-  "flaps",
-  "slam",
-  "daybreak",
-  "line",
-  "tear",
   "morph-rect",
   "zoom-through",
   "iris",
 ];
 
 export const TRANSITION_DUCK_CUES = {
-  slam: {
-    normTime: 0.285,
-    profile: { depth: 0.44, attack: 0.01, hold: 0.06, release: 0.34 },
-  },
-  tear: {
-    normTime: 0.56,
-    profile: { depth: 0.52, attack: 0.015, hold: 0.05, release: 0.28 },
-  },
   "portal-in": {
     normTime: 0.12,
     profile: { depth: 0.58, attack: 0.02, hold: 0.06, release: 0.3 },
@@ -39,10 +24,6 @@ export const TRANSITION_DUCK_CUES = {
   "zoom-through": {
     normTime: 0.14,
     profile: { depth: 0.55, attack: 0.02, hold: 0.06, release: 0.3 },
-  },
-  daybreak: {
-    normTime: 0.3,
-    profile: { depth: 0.54, attack: 0.025, hold: 0.08, release: 0.36 },
   },
 };
 
@@ -138,7 +119,7 @@ export function scheduleTransitionFoley(
   ctx,
   buses,
   helpers,
-  { name = "fade", dur = 2, reverse = false, t0 = (ctx.currentTime ?? 0) + 0.015, seed = 1 } = {}
+  { name = "fade", dur = 2, reverse = false, t0 = (ctx.currentTime ?? 0) + 0.015, seed = 1, foley = null } = {}
 ) {
   const rng = xorshift(seed);
   const r = Math.max(0.2, dur);
@@ -299,6 +280,67 @@ export function scheduleTransitionFoley(
     tonalSweep("air", harm(12), [[0, 0], [0.6, 0.14], [1, 0]], {
       gl: [[0, 1.5], [1, 1]],
     });
+  } else if (foley) {
+    if (typeof foley === "function") {
+      foley(
+        { noiseSweep, tonalSweep, hitAt, harm, scheduleDuck: helpers?.scheduleDuck },
+        { dur: r, reverse, t0, rng }
+      );
+    } else if (typeof foley === "object") {
+      const {
+        pad = "pink",
+        filter = "bandpass",
+        q = 0.9,
+        freq = [300, 1400, 420],
+        gain = 0.24,
+        pan = null,
+        tone = null,
+        hits = [],
+        duck = null,
+      } = foley;
+
+      if (pad) {
+        const f0 = freq[0] ?? 300;
+        const f1 = freq[1] ?? f0;
+        const f2 = freq[2] ?? f0;
+        noiseSweep(
+          pad,
+          filter,
+          [[0, 0], [0.45, gain], [1, 0]],
+          [[0, f0], [0.5, f1], [1, f2]],
+          { q, pan }
+        );
+      }
+
+      if (tone) {
+        const tPad = tone.pad || "warm";
+        const tHz = tone.freq || harm(tone.harm ?? 6);
+        const tg = tone.gain ?? 0.14;
+        tonalSweep(
+          tPad,
+          tHz,
+          [[0, 0], [0.4, tg], [0.85, tg * 0.9], [1.15, 0]],
+          { lp: tone.lp, gl: tone.gl, pan: tone.pan ?? 0 }
+        );
+      }
+
+      for (const item of hits) {
+        if (!item?.sfx) continue;
+        hitAt(item.sfx, item.at ?? 0.5, {
+          g: item.gain ?? 0.5,
+          rate: item.rate ?? 1,
+          pan: item.pan ?? 0,
+          bus: item.bus || "mid",
+        });
+      }
+
+      if (duck && helpers?.scheduleDuck) {
+        helpers.scheduleDuck(
+          Math.max(t0, startAt(duck.at ?? 0.25)),
+          duck.profile || duck
+        );
+      }
+    }
   } else {
     const duckCue = TRANSITION_DUCK_CUES[name];
     if (duckCue && helpers?.scheduleDuck) {
@@ -361,250 +403,6 @@ export function scheduleTransitionFoley(
         hitAt("pop", 0.955, { g: 0.9, rate: 0.8 });
         hitAt("bell", 0.96, { g: 0.16, rate: 0.75, bus: "wet" });
         break;
-
-      case "fold": {
-        const m = (b) => b / 3.4;
-        const crease = (b, g, rate, pan, v) =>
-          hitAt("_crease", Math.max(0, m(b) - 0.188 / rate / r), { g, rate, pan, bus: "dry", v });
-        crease(0.8, 1, 0.92, -0.1, 0);
-        crease(1.17, 0.8, 1.06, 0.4, 1);
-        crease(1.27, 0.75, 1.12, -0.4, 2);
-        crease(1.42, 0.55, 1.22, 0.15, 0);
-        crease(1.64, 0.8, 1, 0, 1);
-        crease(2.02, 0.9, 0.96, -0.25, 0);
-        crease(2.27, 0.95, 1.1, 0.25, 1);
-        crease(2.56, 1.05, 1.24, 0, 2);
-        noiseSweep(
-          "pink",
-          "bandpass",
-          [
-            [0, 0],
-            [m(0.45), 0.17],
-            [m(0.82), 0.03],
-            [m(1.7), 0.04],
-            [m(2.6), 0.03],
-            [m(2.76), 0.05],
-            [m(3.05), 0.2],
-            [m(3.2), 0.02],
-            [m(3.25), 0],
-          ],
-          [
-            [0, 600],
-            [m(0.45), 1500],
-            [m(0.8), 800],
-            [m(2.7), 1300],
-            [m(3.2), 360],
-          ],
-          { q: 0.9, pan: [[0, -0.3], [m(0.8), 0.2], [1, 0]] }
-        );
-        for (let b = 0; b < 11; b++) {
-          hitAt("paper", m(0.2 + 0.23 * b + 0.08 * rng()), {
-            g: 0.14 + 0.12 * rng(),
-            rate: 1.05 + 0.4 * rng(),
-            pan: rng() - 0.5,
-            bus: "dry",
-          });
-        }
-        hitAt("paper", m(2.62), { g: 0.6, rate: 0.85, pan: 0.1, bus: "dry" });
-        hitAt("_plop", m(3.19), { g: 1, v: 0 });
-        hitAt("wave", m(3.1), { g: 0.55, rate: 1.1 });
-        hitAt("drip", m(3.42), { g: 0.5, pan: 0.3, bus: "wet" });
-        hitAt("drip", m(3.66), { g: 0.35, pan: -0.35, bus: "wet" });
-        break;
-      }
-
-      case "wash":
-        noiseSweep(
-          "brown",
-          "lowpass",
-          [[0, 0], [0.3, 0.7], [0.5, 1.35], [0.7, 0.7], [1, 0.1], [1.25, 0]],
-          [[0, 120], [0.48, 900], [0.8, 260], [1.25, 120]],
-          { q: 0.5 }
-        );
-        noiseSweep(
-          "pink",
-          "lowpass",
-          [[0, 0], [0.25, 0.12], [0.48, 0.62], [0.72, 0.22], [1.2, 0]],
-          [[0, 300], [0.46, 3600], [0.75, 1400], [1.2, 400]],
-          { q: 0.5, pan: [[0, -0.5], [0.5, 0], [1, 0.5]] }
-        );
-        noiseSweep(
-          "hiss",
-          "bandpass",
-          [[0, 0], [0.4, 0.03], [0.55, 0.13], [0.8, 0.08], [1.35, 0]],
-          [[0, 2400], [0.55, 4200], [1.35, 2200]],
-          { q: 0.6, pan: [[0, -0.2], [1.2, 0.5]] }
-        );
-        for (let m = 0; m < 6; m++) {
-          hitAt("drip", 0.7 + 0.09 * m, {
-            g: 0.2 + 0.2 * rng(),
-            rate: 0.8 + 0.6 * rng(),
-            pan: rng() * 1.6 - 0.8,
-            bus: "wet",
-          });
-        }
-        hitAt("thud", 0.46, { g: 0.5 });
-        tonalSweep("warm", harm(4), [[0, 0], [0.6, 0.12], [1.2, 0]], {
-          lp: [[0, 300], [0.6, 1500], [1.2, 300]],
-        });
-        break;
-
-      case "flaps": {
-        const count = Math.min(100, Math.round(45 * r + 16));
-        for (let i = 0; i < count; i++) {
-          const b = (i + rng() * 0.9) / count;
-          const tNorm = 0.08 + 0.82 * b;
-          const env = Math.sin(Math.PI * b);
-          hitAt("_flap", tNorm, {
-            g: (0.45 + 0.95 * env) * (0.5 + 0.5 * rng()),
-            rate: 0.8 + 0.45 * rng(),
-            pan: clamp(lerp(-0.85, 0.85, b) + (rng() - 0.5) * 0.4, -1, 1),
-            bus: rng() < 0.3 ? "mid" : "dry",
-          });
-        }
-        noiseSweep("pink", "bandpass", [[0, 0], [0.4, 0.1], [0.8, 0.06], [1, 0]], [[0, 500], [0.5, 900], [1, 600]], {
-          q: 0.7,
-          pan: [[0, -0.6], [1, 0.6]],
-        });
-        hitAt("_flap", 0.95, { g: 1.5, rate: 0.72 });
-        hitAt("thud", 0.95, { g: 0.3, rate: 1.3 });
-        break;
-      }
-
-      case "slam":
-        noiseSweep(
-          "pink",
-          "bandpass",
-          [[0, 0], [0.285 * 0.55, 0.1], [0.285 * 0.97, 0.5], [0.285, 0]],
-          [[0, 250], [0.285, 2100]],
-          { q: 0.8 }
-        );
-        tonalSweep("strings", harm(3) * 1.06, [[0, 0], [0.285 * 0.9, 0.2], [0.285, 0]], {
-          lp: [[0, 300], [0.285, 2200]],
-        });
-        tonalSweep("strings", harm(3), [[0, 0], [0.285 * 0.9, 0.2], [0.285, 0]], {
-          lp: [[0, 300], [0.285, 2200]],
-        });
-        hitAt("slam", 0.285, { g: 1.25, bus: "mid", v: 0 });
-        hitAt("boom", 0.285, { g: 0.85, bus: "mid" });
-        hitAt("slam", 0.285 + 0.02 / r, { g: 0.3, rate: 0.62, bus: "wet", v: 1 });
-        noiseSweep(
-          "brown",
-          "lowpass",
-          [[0, 0], [0.285, 0], [0.285 + 0.03, 0.65], [0.6, 0.3], [1.3, 0]],
-          [[0, 700], [0.285, 900], [0.5, 240], [1.3, 90]],
-          { q: 0.5 }
-        );
-        for (let g = 0; g < 12; g++) {
-          hitAt(rng() < 0.6 ? "_page" : "paper", 0.285 + 0.07 + 0.05 * g + 0.03 * rng(), {
-            g: (0.5 - 0.03 * g) * (0.5 + 0.5 * rng()),
-            rate: 0.8 + 0.4 * rng(),
-            pan: rng() * 1.6 - 0.8,
-          });
-        }
-        extraTail = 6;
-        break;
-
-      case "daybreak":
-        noiseSweep(
-          "pink",
-          "lowpass",
-          [[0, 0], [0.5, 0.2], [1, 0.06], [1.6, 0]],
-          [[0, 200], [0.55, 4200], [1.6, 600]],
-          { q: 0.5 }
-        );
-        [
-          ["low", 2, 0.42, 0],
-          ["warm", 4, 0.34, -0.2],
-          ["warm", 6, 0.26, 0.25],
-          ["strings", 8, 0.2, -0.4],
-          ["strings", 10, 0.16, 0.45],
-          ["choir", 12, 0.12, -0.2],
-          ["choir", 9, 0.1, 0.3],
-          ["strings", 16, 0.07, 0],
-          ["oo", 22, 0.05, 0.4],
-        ].forEach(([padName, h, amp, pan], idx) =>
-          tonalSweep(
-            padName,
-            harm(h),
-            [[0, 0], [0.18 + 0.04 * idx, amp * 0.25], [0.58 + 0.012 * idx, amp], [1, amp * 0.6], [1.9, 0]],
-            { pan, lp: [[0, 250], [0.6, 7500], [1.2, 2600], [1.9, 600]] }
-          )
-        );
-        hitAt("shimmer", 0.46, { g: 1, bus: "wet" });
-        hitAt("shimmer", 0.66, { g: 0.6, bus: "wet", rate: 1 });
-        hitAt("boom", 0.5, { g: 0.45 });
-        hitAt("sub", 0.3, { g: 0.6 });
-        extraTail = r * 0.9 + 5;
-        break;
-
-      case "line":
-        [
-          ["organ", 4, 0.3, 0],
-          ["strings", 6, 0.22, 0.3],
-          ["strings", 9, 0.16, -0.4],
-          ["choir", 12, 0.12, 0.2],
-          ["organ", 8, 0.18, -0.2],
-        ].forEach(([padName, h, amp, pan]) =>
-          tonalSweep(padName, harm(h), [[0, 0], [0.05, amp], [0.35, amp * 0.6], [0.8, 0]], {
-            pan,
-            lp: [[0, 5200], [0.35, 900], [0.8, 120]],
-            gl: [[0, 1], [0.3, 1], [0.8, 0.92]],
-          })
-        );
-        noiseSweep("pink", "lowpass", [[0, 0], [0.06, 0.3], [0.4, 0.12], [0.8, 0]], [[0, 5000], [0.8, 130]], {
-          q: 0.5,
-        });
-        tonalSweep("sine", harm(12), [[0, 0], [0.25, 0.02], [0.7, 0.2], [1, 0.17], [1.5, 0]], { bus: "mid" });
-        tonalSweep("sine", harm(6), [[0, 0], [0.5, 0.02], [1, 0.07], [1.6, 0]], { bus: "mid" });
-        hitAt("sub", 0.05, { g: 0.3, rate: 0.9 });
-        hitAt("tick", 0.82, { g: 0.7, rate: 1.3, bus: "wet" });
-        break;
-
-      case "tear": {
-        const ripEnv = [[0, 0], [0.03, 0.5]];
-        for (let b = 1; b < 12; b++) {
-          ripEnv.push([0.03 + ((0.56 - 0.05) * b) / 12, (0.36 + (0.3 * b) / 12) * (0.6 + 0.4 * rng())]);
-        }
-        ripEnv.push([0.56, 0.78], [0.585, 0]);
-        noiseSweep("rip", "bandpass", ripEnv, [[0, 1400], [0.28, 2000], [0.56, 2900]], {
-          q: 0.45,
-          rateCurve: [[0, 0.7], [0.56 * 0.4, 0.85], [0.56 * 0.7, 0.8], [0.56, 1.2]],
-          pan: [[0, -0.15], [0.56, 0.15]],
-        });
-        noiseSweep(
-          "rip",
-          "lowpass",
-          ripEnv.map(([tNorm, v]) => [tNorm, v * 0.5]),
-          [[0, 700], [0.56, 1100]],
-          { q: 0.5, rateCurve: [[0, 0.4], [0.56, 0.6]] }
-        );
-        for (let b = 0; b < 6; b++) {
-          hitAt("paper", 0.06 + 0.08 * b + 0.03 * rng(), {
-            g: 0.3 + 0.2 * rng(),
-            rate: 0.85 + 0.3 * rng(),
-            pan: rng() - 0.5,
-            bus: "dry",
-          });
-        }
-        hitAt("snap", 0.56, { g: 0.9, rate: 0.85 });
-        noiseSweep(
-          "pink",
-          "bandpass",
-          [[0, 0], [0.36, 0.02], [0.68, 0.3], [0.85, 0.12], [1, 0]],
-          [[0, 500], [0.36, 500], [0.7, 1500], [1, 420]],
-          { q: 0.8, pan: [[0, 0], [0.5, -0.4], [1, 0.4]] }
-        );
-        for (let b = 0; b < 9; b++) {
-          hitAt(rng() < 0.5 ? "paper" : "_page", 0.56 + 0.04 + 0.04 * b + 0.02 * rng(), {
-            g: (0.75 - 0.06 * b) * (0.6 + 0.4 * rng()),
-            rate: 0.72 + 0.3 * rng(),
-            pan: b % 2 ? 0.6 : -0.6,
-            bus: "mid",
-          });
-        }
-        break;
-      }
 
       case "morph-rect":
         noiseSweep(

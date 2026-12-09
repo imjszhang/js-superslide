@@ -2,7 +2,7 @@
 
 A modular **WebGL2 / Three.js GPU presentation engine** and **single-file HTML builder** extracted and engineered for AI agents.
 
-Every slide renders on a single fullscreen `<canvas id="stage">` with instanced GPU typography (Latin + CJK), cinematic 6-mip Bloom + AgX/ACES post-processing, 13 spatial GPU transitions (including element-carry continuity), procedural zero-asset Web Audio with sidechain ducking, presenter chrome, and a built-in headless Chrome verification & legibility loop.
+Every slide renders on a single fullscreen `<canvas id="stage">` with instanced GPU typography (Latin + CJK + custom per-glyph hooks), cinematic 6-mip Bloom + AgX/ACES post-processing, `gfx.pingPong()` simulation buffers, 6 neutral spatial transitions + `createShaderTransition` / `createCompositeTransition` factories, procedural zero-asset Web Audio with custom transition Foley & sidechain ducking, presenter chrome, and a built-in headless Chrome verification & legibility loop.
 
 ---
 
@@ -49,7 +49,7 @@ The built artifact lands in `dist/<deck>.html` — a single self-contained HTML 
 ## Sample Decks
 
 ### Interactive Presentations (Presenter-Paced, Reversible, Single-File HTML)
-- [`decks/showcase/`](decks/showcase/index.js) — Flagship 7-slide interactive showcase exercising Three.js 3D stages, interactive drag split-screen, `portal-in`/`fold` spatial transitions, and `ctx.snapshots` gallery.
+- [`decks/showcase/`](decks/showcase/index.js) — Flagship 7-slide interactive showcase exercising Three.js 3D stages, interactive drag split-screen, `portal-in` / `zoom-through` / `iris` neutral transitions, bespoke `createShaderTransition` transitions (`prism-wipe`, `horizon-sweep`), and `ctx.snapshots` gallery.
 - [`decks/recipes-demo/`](decks/recipes-demo/index.js) — 5-slide CJK + English presentation composed purely with Layer 2 recipes (`Title`, `Metric`, `Grid`, `Timeline`, `Spotlight`) and `morph-rect` / `zoom-through` / `iris` Carry transitions.
 
 ### Engine Capability & Single-Take Stress Studies
@@ -70,16 +70,16 @@ js-superslide/
 │       ├── math.js             # Easing curves, Mulberry32 PRNG, damping, color helpers
 │       ├── motion.js           # Deterministic physics (spring, springVel, chase, ring, cameraShake, handFloat, cameraTrack, planShutterSteps)
 │       ├── glsl.js             # GLSL 300 es library (hash, noise, fbm, SDF, sRGB, blackbody)
-│       ├── gfx.js              # WebGL2 renderer, FBOs, VRAM parking, Bloom + AgX post(), GPU linear shutter accumulator
+│       ├── gfx.js              # WebGL2 renderer, FBOs, pingPong(), VRAM parking, Bloom + AgX post(), GPU linear shutter accumulator
 │       ├── fonts.js            # Configurable font registry + automatic CJK fallback stack
-│       ├── text.js             # Instanced GPU TextBlock (rich spans, CJK wrap, 28-tap blur, .in3D(), legibility inspect())
+│       ├── text.js             # Instanced GPU TextBlock (rich spans, CJK wrap, custom show() fn, 28-tap blur, .in3D(), inspect())
 │       ├── viewport.js         # Virtual 1920×1080 responsive orthographic viewport & Overlay
-│       ├── primitives.js       # Rect, SelectBox (+ .chase()), projectRect, createCanvasTexture, createTextSDF
+│       ├── primitives.js       # Rect, SelectBox, FocusMarker, projectRect, createCanvasTexture, createTextSDF
 │       ├── deck.js             # Scene/Beat state machine, warmAll, adaptive quality, snapshots, shutter export hooks
 │       ├── ui.js               # Presenter controls (notes, popup notes, overview grid, help, URL hash)
 │       ├── boot.js             # mountDeck() entrypoint
-│       ├── audio/              # Procedural Web Audio DSP, sidechain ducking, score loop synthesizer & offline mix
-│       ├── transitions/        # 13 GPU transitions (10 spatial + 3 carry: morph-rect, zoom-through, iris)
+│       ├── audio/              # Procedural Web Audio DSP, PADsynth, 34 SFX, custom transition Foley, audio.param(), sidechain ducking & offline mix
+│       ├── transitions/        # 6 neutral spatial transitions (fade, portal-in/out, morph-rect, zoom-through, iris) + custom transition factories
 │       └── recipes/            # Layer 2 agent recipes (Title, Statement, Split, Gallery, Metric, Timeline, Grid, Spotlight), 7 THEMES & backdrops
 ├── cli/
 │   ├── superslide.js           # Unified CLI: dev | build | capture | verify | export | verify-video | theme-from-image | new

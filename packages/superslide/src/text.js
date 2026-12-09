@@ -90,10 +90,13 @@ const QUAD_GEO = (() => {
   return g;
 })();
 
-const measureCtx =
-  typeof document !== "undefined"
-    ? document.createElement("canvas").getContext("2d")
-    : null;
+let _measureCtx = null;
+function getMeasureCtx() {
+  if (!_measureCtx && typeof document !== "undefined") {
+    _measureCtx = document.createElement("canvas").getContext("2d");
+  }
+  return _measureCtx;
+}
 
 const CJK_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF\u3000-\u303F]/;
 const NO_LINE_START = new Set([
@@ -304,6 +307,7 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
         else rawLines[rawLines.length - 1].push(c);
       }
 
+      const measureCtx = getMeasureCtx();
       const measureLine = (arr) => {
         let x = 0;
         let i = 0;
@@ -568,9 +572,29 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
       return this;
     }
 
+    get glyphCount() {
+      return this.n;
+    }
+
+    get lineCount() {
+      return this.lines.length;
+    }
+
+    get wordCount() {
+      return this.words;
+    }
+
     show(
       p,
-      { style = "rise", q = 0, stagger = 0.5, by = "glyph", seed = 1 } = {}
+      {
+        style = "rise",
+        q = 0,
+        stagger = 0.5,
+        by = "glyph",
+        seed = 1,
+        easeIn = ease.out4,
+        easeOut = ease.in3,
+      } = {}
     ) {
       const total =
         by === "word" ? this.words : by === "line" ? this.lines.length : this.n;
@@ -578,15 +602,29 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
         this.mesh.visible = false;
         return this;
       }
+      const isCustom = typeof style === "function";
       this.animate((g, out) => {
         const idx = by === "word" ? g.word : by === "line" ? g.line : g.n;
         const off = total > 1 ? (idx / (total - 1)) * stagger : 0;
         const tin = clamp((p - off) / Math.max(1e-4, 1 - stagger));
         const tout = clamp((q - off) / Math.max(1e-4, 1 - stagger));
-        const ei = ease.out4(tin);
-        const eo = ease.in3(tout);
+        const ei = easeIn(tin);
+        const eo = easeOut(tout);
 
-        if (style === "rise") {
+        if (isCustom) {
+          style(g, out, {
+            tin,
+            tout,
+            ei,
+            eo,
+            idx,
+            total,
+            p,
+            q,
+            seed,
+            box: this.box,
+          });
+        } else if (style === "rise") {
           out.dy = (1 - ei) * g.size * 1.15 - eo * g.size * 1.15;
           out.clip = 1;
           out.alpha = tin > 0 ? 1 : 0;

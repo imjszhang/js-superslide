@@ -152,6 +152,57 @@ void main(){
   o=c*uA;
 }`;
 
+function resolveFocusTargetRect(target, padOverride, rotOverride) {
+  if (target && target.box && typeof target.x === "number") {
+    const p = padOverride ?? 18;
+    const b = target.box;
+    return [
+      target.x + b.x - p,
+      target.y + b.y - p * 0.6,
+      b.w + p * 2,
+      b.h + p * 1.2,
+      rotOverride ?? 0,
+    ];
+  }
+  const p = padOverride ?? 0;
+  const x = target?.x ?? 0;
+  const y = target?.y ?? 0;
+  const w = target?.w ?? 10;
+  const h = target?.h ?? 10;
+  return [x - p, y - p, w + p * 2, h + p * 2, rotOverride ?? target?.rot ?? 0];
+}
+
+function runSpringChase(instance, t, keyframes, opts = {}) {
+  if (!keyframes || keyframes.length === 0) return instance;
+  const {
+    pad = undefined,
+    zeta = 0.62,
+    omega = 20,
+    delay = 0,
+    glowBase = null,
+    glowPulse = 0.45,
+    pulseDecay = 7,
+  } = opts;
+  const sorted = [...keyframes].sort((a, b) => a.t - b.t);
+  const keys = sorted.map((kf) => [
+    kf.t,
+    resolveFocusTargetRect(kf.target, kf.pad ?? pad, kf.rot),
+  ]);
+  const [x, y, w, h, rot] = chase(t, keys, { zeta, omega, delay });
+  instance.set(x, y, Math.max(2, w), Math.max(2, h), rot);
+
+  let pulse = 0;
+  if (glowPulse > 0) {
+    for (let i = 1; i < sorted.length; i++) {
+      const dt = t - (sorted[i].t + delay);
+      if (dt >= 0) pulse += glowPulse * Math.exp(-pulseDecay * dt);
+    }
+    pulse = Math.min(glowPulse * 1.5, pulse);
+  }
+  instance.glow((glowBase ?? instance.base.glow) + pulse);
+  return instance;
+}
+
 export class SelectBox {
   constructor({
     color = SELECT_COLOR,
@@ -258,61 +309,202 @@ export class SelectBox {
   }
 
   _resolveTargetRect(target, padOverride, rotOverride) {
-    if (target && target.box && typeof target.x === "number") {
-      const p = padOverride ?? 18;
-      const b = target.box;
-      return [
-        target.x + b.x - p,
-        target.y + b.y - p * 0.6,
-        b.w + p * 2,
-        b.h + p * 1.2,
-        rotOverride ?? 0,
-      ];
-    }
-    const p = padOverride ?? 0;
-    const x = target?.x ?? 0;
-    const y = target?.y ?? 0;
-    const w = target?.w ?? 10;
-    const h = target?.h ?? 10;
-    return [x - p, y - p, w + p * 2, h + p * 2, rotOverride ?? target?.rot ?? 0];
+    return resolveFocusTargetRect(target, padOverride, rotOverride);
   }
 
   /**
    * Spring-driven continuous tracking across target TextBlocks or `{ x, y, w, h }` rects.
    * `keyframes`: `[{ t, target, pad?, rot? }, ...]`
    */
-  chase(
-    t,
-    keyframes,
-    {
-      pad = undefined,
-      zeta = 0.62,
-      omega = 20,
-      delay = 0,
-      glowBase = null,
-      glowPulse = 0.45,
-      pulseDecay = 7,
-    } = {}
-  ) {
-    if (!keyframes || keyframes.length === 0) return this;
-    const sorted = [...keyframes].sort((a, b) => a.t - b.t);
-    const keys = sorted.map((kf) => [
-      kf.t,
-      this._resolveTargetRect(kf.target, kf.pad ?? pad, kf.rot),
-    ]);
-    const [x, y, w, h, rot] = chase(t, keys, { zeta, omega, delay });
-    this.set(x, y, Math.max(2, w), Math.max(2, h), rot);
+  chase(t, keyframes, opts = {}) {
+    return runSpringChase(this, t, keyframes, opts);
+  }
 
-    let pulse = 0;
-    if (glowPulse > 0) {
-      for (let i = 1; i < sorted.length; i++) {
-        const dt = t - (sorted[i].t + delay);
-        if (dt >= 0) pulse += glowPulse * Math.exp(-pulseDecay * dt);
-      }
-      pulse = Math.min(glowPulse * 1.5, pulse);
-    }
-    this.glow((glowBase ?? this.base.glow) + pulse);
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mat.dispose();
+  }
+}
+
+const FOCUS_STYLES = {
+  corners: 0,
+  underline: 1,
+  crosshair: 2,
+  spotlight: 3,
+  frame: 4,
+};
+
+const FOCUS_FRAG = `precision highp float;
+in vec2 vP;
+out vec4 o;
+uniform vec4 uRect;
+uniform vec3 uC;
+uniform float uA,uLine,uCorner,uRadius,uPx,uGlow,uFill,uStyle;
+
+float rbox(vec2 p,vec2 b,float r){
+  vec2 q=abs(p)-b+r;
+  return length(max(q,0.))+min(max(q.x,q.y),0.)-r;
+}
+float segH(vec2 p,float x0,float x1,float y){
+  return length(vec2(p.x-clamp(p.x,x0,x1),p.y-y));
+}
+float segV(vec2 p,float x,float y0,float y1){
+  return length(vec2(p.x-x,p.y-clamp(p.y,y0,y1)));
+}
+
+void main(){
+  vec2 h=max(uRect.zw*.5,vec2(2.));
+  float px=max(uPx,.25);
+  float r=min(uRadius,min(h.x,h.y)*.8);
+  float boxD=rbox(vP,h,r);
+  float dShape=1e5;
+
+  if(uStyle<.5){
+    // 0: corners (editorial L-brackets)
+    vec2 q=abs(vP);
+    float L=min(uCorner,min(h.x,h.y)*.75);
+    dShape=min(segH(q,h.x-L,h.x,h.y),segV(q,h.x,h.y-L,h.y));
+  } else if(uStyle<1.5){
+    // 1: underline (bottom bar; +y is down in 1920x1080 orthographic space)
+    dShape=segH(vP,-h.x,h.x,h.y+uLine*.5);
+  } else if(uStyle<2.5){
+    // 2: crosshair (optical reticle ticks on 4 edges + subtle corner ticks)
+    vec2 q=abs(vP);
+    float tick=min(uCorner*.55,min(h.x,h.y)*.45);
+    float midX=segV(q,0.,max(0.,h.y-tick*.6),h.y+tick*.6);
+    float midY=segH(q,max(0.,h.x-tick*.6),h.x+tick*.6,0.);
+    float cL=min(uCorner*.45,min(h.x,h.y)*.35);
+    float cD=min(segH(q,h.x-cL,h.x,h.y),segV(q,h.x,h.y-cL,h.y));
+    dShape=min(min(midX,midY),cD);
+  } else if(uStyle<3.5){
+    // 3: spotlight (soft radial/rounded luminous wash)
+    float soft=smoothstep(uCorner*1.4,-uCorner*.6,boxD);
+    float core=smoothstep(4.,-8.,boxD);
+    float g=uGlow*exp(-max(boxD,0.)*.03);
+    float a=clamp(soft*(.22+uFill)+core*.12+g*.35,0.,1.);
+    o=vec4(uC*a,a)*uA;
+    return;
+  } else {
+    // 4: frame (clean rounded hairline border without knobs)
+    dShape=abs(boxD);
+  }
+
+  float line=smoothstep(uLine*.5+px,uLine*.5-px*.2,dShape);
+  vec4 c=vec4(uC,1.)*line;
+  float fillMask=1.-smoothstep(-px,px,boxD);
+  float fill=fillMask*uFill;
+  c=max(c,vec4(uC*fill,fill));
+  float g=uGlow*exp(-max(dShape,0.)*.06);
+  c.rgb+=uC*g;
+  c.a=max(c.a,g*.5);
+  o=c*uA;
+}`;
+
+/**
+ * Theme-agnostic focus indicator supporting 5 visual grammars:
+ * "corners" | "underline" | "crosshair" | "spotlight" | "frame"
+ */
+export class FocusMarker {
+  constructor({
+    style = "corners",
+    color = "#ffffff",
+    line = 2.4,
+    corner = 24,
+    radius = 14,
+    glow = 0,
+    fill = 0,
+  } = {}) {
+    this.mat = new THREE.RawShaderMaterial({
+      vertexShader: SELECT_VERT,
+      fragmentShader: FOCUS_FRAG,
+      glslVersion: THREE.GLSL3,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: {
+        uRect: { value: new THREE.Vector4() },
+        uC: { value: new THREE.Vector3(...hexToRgb(color)) },
+        uA: { value: 1 },
+        uLine: { value: line },
+        uCorner: { value: corner },
+        uRadius: { value: radius },
+        uFill: { value: fill },
+        uPad: { value: 84 },
+        uRot: { value: 0 },
+        uPx: { value: 0.7 },
+        uGlow: { value: glow },
+        uStyle: { value: FOCUS_STYLES[style] ?? 0 },
+      },
+    });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 100;
+    this.base = { line, corner, glow };
+    this.set(0, 0, 10, 10);
+    this.alpha(0);
+  }
+
+  style(name) {
+    this.mat.uniforms.uStyle.value = FOCUS_STYLES[name] ?? 0;
     return this;
+  }
+
+  set(x, y, w, h, rot = 0) {
+    const u = this.mat.uniforms;
+    u.uRect.value.set(x, y, w, h);
+    u.uRot.value = rot;
+    u.uPad.value = 60 + this.base.corner * 2;
+    return this;
+  }
+
+  alpha(a) {
+    this.mat.uniforms.uA.value = a;
+    this.mesh.visible = a > 0.002;
+    return this;
+  }
+
+  size(s) {
+    this.mat.uniforms.uCorner.value = this.base.corner * s;
+    this.mat.uniforms.uLine.value = this.base.line * Math.max(0.4, s);
+    return this;
+  }
+
+  color(hex) {
+    this.mat.uniforms.uC.value.set(...hexToRgb(hex));
+    return this;
+  }
+
+  glow(g) {
+    this.mat.uniforms.uGlow.value = g;
+    return this;
+  }
+
+  fill(f) {
+    this.mat.uniforms.uFill.value = f;
+    return this;
+  }
+
+  appear(t) {
+    const k = ease.outBack(clamp(t), 1.8);
+    return this.alpha(clamp(t * 3)).size(Math.max(0.01, k));
+  }
+
+  around(textBlock, pad = 18) {
+    const b = textBlock.box;
+    return this.set(
+      textBlock.x + b.x - pad,
+      textBlock.y + b.y - pad * 0.6,
+      b.w + pad * 2,
+      b.h + pad * 1.2
+    );
+  }
+
+  chase(t, keyframes, opts = {}) {
+    return runSpringChase(this, t, keyframes, opts);
   }
 
   dispose() {

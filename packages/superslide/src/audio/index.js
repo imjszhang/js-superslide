@@ -396,6 +396,7 @@ export function createSynthAudio({
             reverse: !!payload.reverse,
             t0: c.currentTime + 0.015,
             seed: ++trCounter * 37,
+            foley: payload.foley || null,
           }
         );
         if (handle) activeTransitions.push(handle);
@@ -608,6 +609,7 @@ export async function renderAudioMix({
           reverse: !!ev.reverse,
           t0: ev.t,
           seed: 101 + i * 37,
+          foley: ev.foley || null,
         }
       );
     }
