@@ -388,6 +388,136 @@ export function createGfx(canvas, { headless = false } = {}) {
     );
   }
 
+  let aoRt = null;
+  let aoBlurRt = null;
+  let aoApplyRt = null;
+  let aoPass = null;
+  let aoBlurPass = null;
+  let aoApplyPass = null;
+  function ensureAo() {
+    if (aoRt) return;
+    const prevOwner = gfx.owner;
+    gfx.owner = null;
+    aoRt = gfx.target({ scale: 0.5, type: THREE.HalfFloatType });
+    aoBlurRt = gfx.target({ scale: 0.5, type: THREE.HalfFloatType });
+    aoApplyRt = gfx.target({ type: THREE.HalfFloatType });
+    gfx.owner = prevOwner;
+
+    const depthHelpers = `
+      uniform sampler2D tDepth;
+      uniform float uNear, uFar, uTanHalf, uAsp;
+      float aoLinDepth(vec2 uv) {
+        float d = texture(tDepth, clamp(uv, 0.0, 1.0)).r;
+        float zNdc = d * 2.0 - 1.0;
+        return (2.0 * uNear * uFar) / max(1e-4, uFar + uNear - zNdc * (uFar - uNear));
+      }
+      vec3 aoViewPos(vec2 uv, float z) {
+        vec2 ndc = uv * 2.0 - 1.0;
+        return vec3(ndc.x * uAsp * uTanHalf * z, ndc.y * uTanHalf * z, -z);
+      }
+    `;
+
+    aoPass = gfx.pass(
+      depthHelpers +
+        `
+        uniform float uRadius, uBias;
+        float aoIgn(vec2 p) {
+          return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+        }
+        void main() {
+          float raw = texture(tDepth, vUv).r;
+          if (raw >= 0.9992) {
+            o = vec4(1.0, 1.0, 0.0, 1.0);
+            return;
+          }
+          float z0 = aoLinDepth(vUv);
+          vec3 P = aoViewPos(vUv, z0);
+          vec2 px = 1.0 / max(uRes, vec2(1.0));
+          float zR = aoLinDepth(vUv + vec2(px.x, 0.0));
+          float zL = aoLinDepth(vUv - vec2(px.x, 0.0));
+          float zU = aoLinDepth(vUv + vec2(0.0, px.y));
+          float zD = aoLinDepth(vUv - vec2(0.0, px.y));
+          vec3 dPdx = abs(zR - z0) < abs(zL - z0)
+            ? aoViewPos(vUv + vec2(px.x, 0.0), zR) - P
+            : P - aoViewPos(vUv - vec2(px.x, 0.0), zL);
+          vec3 dPdy = abs(zU - z0) < abs(zD - z0)
+            ? aoViewPos(vUv + vec2(0.0, px.y), zU) - P
+            : P - aoViewPos(vUv - vec2(0.0, px.y), zD);
+          vec3 N = normalize(cross(dPdx, dPdy) + vec3(0.0, 0.0, 1e-6));
+          float projRad = clamp(uRadius / max(z0 * uTanHalf, 0.05), 0.004, 0.09);
+          float rot = aoIgn(gl_FragCoord.xy) * 6.2831853;
+          float occ = 0.0;
+          float wSum = 0.0;
+          for (int i = 0; i < 12; i++) {
+            float fi = float(i);
+            float frac = (fi + 0.5) / 12.0;
+            float r = sqrt(frac) * projRad;
+            float ang = fi * 2.39996323 + rot;
+            vec2 suv = vUv + vec2(cos(ang) / max(uAsp, 0.1), sin(ang)) * r;
+            if (suv.x <= 0.001 || suv.x >= 0.999 || suv.y <= 0.001 || suv.y >= 0.999) continue;
+            float sz = aoLinDepth(suv);
+            vec3 diff = aoViewPos(suv, sz) - P;
+            float dist = length(diff) + 1e-5;
+            vec3 dir = diff / dist;
+            float ndd = max(dot(N, dir) - uBias, 0.0);
+            float rangeCheck = smoothstep(uRadius * 1.45, uRadius * 0.2, dist);
+            occ += ndd * rangeCheck;
+            wSum += 1.0;
+          }
+          float vis = clamp(1.0 - (occ / max(wSum, 1.0)) * 2.15, 0.12, 1.0);
+          o = vec4(vis, vis, vis, 1.0);
+        }`,
+      { tDepth: null, uNear: 0.1, uFar: 60.0, uTanHalf: 0.344, uAsp: 1.7778, uRadius: 0.85, uBias: 0.08 }
+    );
+
+    aoBlurPass = gfx.pass(
+      `
+      uniform sampler2D tAo, tDepth;
+      uniform float uNear, uFar;
+      float bDepth(vec2 uv) {
+        float d = texture(tDepth, clamp(uv, 0.0, 1.0)).r;
+        float zNdc = d * 2.0 - 1.0;
+        return (2.0 * uNear * uFar) / max(1e-4, uFar + uNear - zNdc * (uFar - uNear));
+      }
+      void main() {
+        vec2 px = 1.5 / max(uRes, vec2(1.0));
+        float z0 = bDepth(vUv);
+        float c0 = texture(tAo, vUv).r;
+        float acc = c0 * 2.0;
+        float wSum = 2.0;
+        float sharp = 1.0 / max(z0 * 0.06, 0.04);
+        for (int y = -1; y <= 1; y++) {
+          for (int x = -1; x <= 1; x++) {
+            if (x == 0 && y == 0) continue;
+            vec2 suv = clamp(vUv + vec2(float(x), float(y)) * px, 0.0, 1.0);
+            float sz = bDepth(suv);
+            float w = exp(-abs(sz - z0) * sharp);
+            acc += texture(tAo, suv).r * w;
+            wSum += w;
+          }
+        }
+        float v = acc / wSum;
+        o = vec4(v, v, v, 1.0);
+      }`,
+      { tAo: null, tDepth: null, uNear: 0.1, uFar: 60.0 }
+    );
+
+    aoApplyPass = gfx.pass(
+      `
+      uniform sampler2D tA, tAo;
+      uniform float uStrength;
+      void main() {
+        vec4 src = texture(tA, vUv);
+        float vis = texture(tAo, vUv).r;
+        float lum = dot(max(src.rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+        float emitGuard = 1.0 / (1.0 + lum * 1.15);
+        float factor = mix(1.0, vis, clamp(uStrength * emitGuard, 0.0, 1.0));
+        o = vec4(src.rgb * factor, src.a);
+      }`,
+      { tA: null, tAo: null, uStrength: 0.65 }
+    );
+  }
+
   let aaRt = null;
   let fxaaPass = null;
   function ensureFxaa() {
@@ -463,14 +593,44 @@ export function createGfx(canvas, { headless = false } = {}) {
       maxBlur = 0.012,
       camNear = 0.1,
       camFar = 60.0,
+      camFov = 38,
+      ao = 0,
+      aoRadius = 0.85,
+      aoBias = 0.08,
       aa = "none",
       time = 0,
     } = opts;
 
     let gradedSrc = src;
+    if (depth && ao > 1e-4) {
+      ensureAo();
+      const tanHalf = Math.tan(((camFov || 38) * Math.PI) / 360);
+      const asp = gfx.aspect || src.width / Math.max(1, src.height);
+      aoPass.u.tDepth.value = depth;
+      aoPass.u.uNear.value = camNear;
+      aoPass.u.uFar.value = camFar;
+      aoPass.u.uTanHalf.value = tanHalf;
+      aoPass.u.uAsp.value = asp;
+      aoPass.u.uRadius.value = aoRadius;
+      aoPass.u.uBias.value = aoBias;
+      aoPass.render(aoRt);
+
+      aoBlurPass.u.tAo.value = aoRt.texture;
+      aoBlurPass.u.tDepth.value = depth;
+      aoBlurPass.u.uNear.value = camNear;
+      aoBlurPass.u.uFar.value = camFar;
+      aoBlurPass.render(aoBlurRt);
+
+      aoApplyPass.u.tA.value = gradedSrc.texture;
+      aoApplyPass.u.tAo.value = aoBlurRt.texture;
+      aoApplyPass.u.uStrength.value = ao;
+      aoApplyPass.render(aoApplyRt);
+      gradedSrc = aoApplyRt;
+    }
+
     if (depth && aperture > 1e-4) {
       ensureDof();
-      dofPass.u.tA.value = src.texture;
+      dofPass.u.tA.value = gradedSrc.texture;
       dofPass.u.tDepth.value = depth;
       dofPass.u.uFocus.value = focusDist;
       dofPass.u.uAper.value = aperture;

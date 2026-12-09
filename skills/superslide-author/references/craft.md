@@ -1,114 +1,160 @@
-# SuperSlide Cinema Craft & Direction Standards
+# SuperSlide Cinema v2 Craft Standards & Anchored Rubric
 
-These guidelines anchor every SuperSlide production to **cinema film-still / Apple Keynote visual quality** with bespoke multi-pass GLSL worlds and One-Take boundary continuity.
-
----
-
-## 1. Hard Craft Standards (Oracle + Review)
-
-1. **Full Physical Worlds, Not Void Toys**: Build three spatial depth bands on every major scene — foreground tactile anchor, midground hero with true human/architectural scale cues (stairs, mullions, trees, horizon birds, ripples, dust motes), and background landscape/sky with `aerialPerspective`.
-2. **Zero Bare Plastic Primitives**: Do not ship smooth, untextured `MeshStandardMaterial` / `MeshPhysicalMaterial` cylinders, boxes, tori, or extrusions as finished hero objects. Write `RawShaderMaterial` shaders combining `GLSL_SURFACE` micro-grain, directional warm sun vs. cool sky/bounce GI (`hemiBounceLight`), explicit Vogel-disk soft PCF shadows (`sampleShadowPCF`), height/contact AO, and backlit subsurface translucency where physically appropriate.
-3. **Lighting Contrast & Palette Diversity**:
-   - Crisp dynamic range and tonal contrast (`dynamicRange >= 0.78`, `lumaStd >= 0.14`, `p05..p95 >= 0.42`; `FLAT_LIGHTING` warns below threshold). Favor raking side-back light (`45°–135°` off camera axis) over flat front lighting.
-   - Vary natural spectra and light/dark polarity across acts (`PALETTE_MONOTONY` warns on 3+ consecutive chromatic scenes locked within `40°` hue and similar luminance).
-4. **Screen Copy & Spatial Typography**:
-   - ≤ 25 CJK chars or ≤ 18 words per beat (`PROSE_OVERLOAD` above 65 chars / 4 lines). Move prose into `notes[]`.
-   - Maintain clear typographic contrast (`scaleRatio >= 3.0×`; `FLAT_TYPE_SCALE` below `2.2×`) and no consecutive left-column PPT splits (`PPT_SPLIT_MONOTONY`).
-   - Do **not** stamp repetitive `01 · TAG · SUBTAG` micro-headers or corner-bracket HUD overlays across scenes. Put numerals, dimensions, dates, or captions directly onto 3D surfaces with `ctx.createSurfaceTexture()`.
-5. **Anti-Aliasing & Performance Budget**:
-   - Use `ctx.stage({ samples: 4, depthTexture: true, aa: "fxaa" })` for crisp, jagged-free silhouettes even when DoF is enabled.
-   - Keep every scene offline (zero remote URLs), single-file HTML `<= 2.5 MB`, and 1280×720 GPU frame time `<= 6.0 ms`.
+These standards replace one-size-fits-all 3D diorama checklists with **medium-aware art direction**, **unified physical rendering**, and **anchored side-by-side visual evaluation**.
 
 ---
 
-## 2. Calibrated Zero-Source-Code Blind Visual Critic Rubric
+## 1. The Four Visual Medium Modes
 
-The Blind Critic must inspect **only rendered PNGs** (`scene-*.png`, `scene-*-strip.png`, `seam-*-strip.png`, and a 200% silhouette/text crop) plus `verify-report.json` — **zero `.js` source files**. Anchor scores directly to theatrical animation / cinema film stills / flagship keynote cinematography (**NOT** ordinary HTML/WebGL slides).
+Declare `medium` directly on each scene definition (`export const myScene = { id, medium, ... }`):
 
-### Five Hard Auto-FAIL Vetoes (ANY single hit = immediate `Verdict: FAIL`)
-1. **VETO-1 · Aliasing or Geometry Glitch**: Visible jagged/stair-stepped 3D silhouettes (including in 200% crop), z-fighting, clipping, floating detached parts, or garbled glyphs.
-2. **VETO-2 · Plastic Tutorial Materials**: Smooth, uniform CG-plastic hero surfaces lacking micro-grain, seams/weathering, contact shadows, specular variation, or bounce lighting.
-3. **VETO-3 · Isolated Object in a Void**: Hero floating in an empty solid/gradient void or bare flat board without midground context, distant horizon/sky, scale cues, and aerial depth.
-4. **VETO-4 · Muddy Flat Lighting or Cliché Palette**: Overcast low-contrast grey light scenes lacking warm highlight vs. cool shadow separation, or 3+ consecutive dark scenes stuck in generic cyan-orange sci-fi glow.
-5. **VETO-5 · HUD Chrome / Text Collision**: Repetitive `01 · TAG` headers or sci-fi corner-bracket boxes stamped onto scenes, or floating typography slicing across luminous beams / busy focal silhouettes.
+| `medium` | Visual Character | Craft Priority | Oracle Lighting Rule |
+|---|---|---|---|
+| **`"graphic"`** | Bold editorial / Swiss typography, crisp geometric primitives, color bars, kinetic data posters, massive clean breathing space | Type scale contrast, razor anti-aliasing, micro paper/ink tooth, decisive asymmetry, kinetic timing | Exempt from `FLAT_LIGHTING` when `dynamicRange ≥ 0.55` (high-key white or deep black graphic plates are encouraged!) |
+| **`"tactile"`** | Close-up curved physical sheet, paper fold, glass plate, optical disc, woven/brushed object with real directional lighting & soft penumbra shadow | Fiber/anisotropic grain (`mAnisoGrain`), curved surface normal shading, crisp floating shadow layering, real perspective distortion | Standard key-vs-shadow range (`lumaStd ≥ 0.135`, `p05..p95 ≥ 0.42`) |
+| **`"architectural"`** | Austere minimalist room, threshold, courtyard wall, monolith interior bathed in raking directional light | Extreme negative-space restraint, dramatic hard/soft sunlight shadow shapes, contact SSAO (`post.ao ≥ 0.45`), non-uniform material micro-roughness | Strong raking light ratio, crisp warm highlight vs. cool bounce shadow |
+| **`"world"`** | Macro-to-planetary spectacle — thousands of instanced forms, vast ocean/terrain, volumetric raymarched cavity, deep-space monolith | True sense of awe and scale, silhouette intricacy (`createInstancedField` / `mergeGeometries` / raymarching), atmospheric perspective, specular richness, live reflection | High dynamic range, deep blacks or luminous aerial sky, zero grey overcast haze |
 
-### Eight Cinema Axes (ALL axes must score `>= 8.2 / 10` for Hero Shot / final `PASS`)
-1. **Silhouette Crispness & Technical Fidelity** (AA edge sharpness, clean shadows, zero shader noise artifacts)
-2. **Material Realism & Micro-Surface Tactility** (grain, joints, roughness contrast, reflections, translucency, contact AO)
-3. **Environmental Scale & Spatial Depth** (foreground / midground / background layering, aerial perspective, believable scale cues)
-4. **Lighting Drama, Color Science & Atmosphere** (raking key light, warm/cool shadow split, HDR bloom & physical halation, volumetric air)
-5. **Composition & Negative Space** (clear focal hierarchy, cinematic framing, uncluttered breathing room)
-6. **Typography & Diegetic Integration** (restraint, pairing, razor legibility, physical surface-embedded lettering where applicable)
-7. **Motion Choreography & Filmstrip Evolution** (organic parallax, light/water/air life, calm hold readability across 6-frame strip)
-8. **Transition Tactility & One-Take Continuity** *(full-deck review)* (zero seam pop, physical follow-through across `seam-*-strip.png`)
+**Anti-Monotony Principle**: Alternate **density** (minimal breather ↔ dense intricacy) and **polarity** (high-key paper/daylight ↔ dramatic darkfield/dusk). Never stack 3+ consecutive mid-density, mid-tone 3/4-angle 3D dioramas (`MEDIUM_MONOTONY`).
 
 ---
 
-## 3. Multi-Pass Cinema Cookbook
+## 2. Cinema v2 Unified Rendering Cookbooks
 
-### A. Custom GLSL Sky + Explicit PCF Shadow Map + 4× MSAA World + Diegetic Text
+### A. Unified Shadow + SSAO + High-Density Instanced World (Zero Boilerplate)
 ```js
 import * as THREE from "three";
-import { GLSL_COLOR, GLSL_ATMOS, GLSL_SURFACE, drawEngravedText } from "superslide";
+import { GLSL_ATMOS, GLSL_MATH, createInstancedField, seededRandom } from "superslide";
 
 const stage = ctx.stage({
-  fov: 36,
-  near: 0.2,
-  far: 320,
+  fov: 34,
+  near: 0.25,
+  far: 240,
   ibl: "void",
-  shadows: false,      // explicit custom shadow RT for RawShaderMaterial
-  depthTexture: true,  // allocated lazily ONLY when aperture > 1e-4
-  samples: 4,          // true WebGL2 hardware 4× MSAA color buffer
-  aa: "fxaa",          // post-tonemap FXAA edge smoothing
+  shadow: { size: 2048, extent: 32, near: 1, far: 120, dir: [0.65, 0.36, -0.68], dist: 48, bias: 0.0007, radius: 2.0 },
+  fog: { color: 0xc9d4df, density: 0.011 },
+  samples: 4,
+  aa: "fxaa",
+});
+stage.setLight({
+  dir: [0.65, 0.36, -0.68],
+  color: [1.0, 0.88, 0.72],
+  intensity: 3.1,
+  sky: [0.36, 0.50, 0.72],
+  ground: [0.28, 0.23, 0.19],
+  rim: [0.95, 0.80, 0.62],
 });
 
-const shadowRt = ctx.gfx.target({ w: 2048, h: 2048, depth: true, depthTexture: true, samples: 0 });
-const shadowMat = new THREE.MeshDepthMaterial();
-
-// Crisp mipmapped engraved inscription sampled inside stone RawShaderMaterial
-const plaque = ctx.createSurfaceTexture({
-  width: 1024,
-  height: 1024,
-  bg: null,
-  srgb: false, // use RGB/A straight as mask + relief data
-  draw(c2d, { width, height }) {
-    drawEngravedText(c2d, {
-      text: "3.4×",
-      x: width * 0.5,
-      y: height * 0.45,
-      font: "700 240px sans-serif",
-      color: "#ffffff",
-      bevelColor: null,
-      depthColor: null,
-    });
-  },
+const mat = stage.material({
+  instanced: true,
+  attributes: "in vec4 aInstA;",
+  varyings: "out vec4 vInst;",
+  extraFrag: GLSL_MATH,
+  uniforms: { uReveal: 0 },
+  displace: `
+    vInst = aInstA;
+    float rise = clamp((uReveal - aInstA.w * 0.55) / 0.45, 0.0, 1.0);
+    pos.y *= mix(0.05, 1.0, rise * rise * (3.0 - 2.0 * rise));
+  `,
+  surface: `
+    float grain = mTriplanarFbm(vWorld, vNormal, 0.45);
+    float fine = mNoise3(vWorld * 5.2);
+    s.albedo = mix(vec3(0.68, 0.69, 0.72), vec3(0.88, 0.85, 0.80), vInst.x) * (0.86 + grain * 0.24 + (fine - 0.5) * 0.06);
+    s.roughness = clamp(0.46 + (grain - 0.5) * 0.28, 0.18, 0.92);
+    s.metallic = step(0.88, vInst.y) * 0.65;
+    s.normal = mPerturbNormal3(vWorld, vNormal, 2.4, 0.08);
+    s.ao = smoothstep(0.0, 1.8, vWorld.y) * 0.55 + 0.45;
+  `,
 });
 
-// Inside skyPass fragment shader: prepend GLSL_COLOR + GLSL_ATMOS
-// Inside hero RawShaderMaterial fragment shader: prepend "precision highp float;\n" + GLSL_COLOR + GLSL_ATMOS + GLSL_SURFACE
-// Use stoneGrain() / paperGrain() / waterRipples(), sampleShadowPCF(), hemiBounceLight(), and aerialPerspective().
+const rng = seededRandom(17);
+const unit = new THREE.BoxGeometry(1, 1, 1);
+unit.translate(0, 0.5, 0);
+const city = createInstancedField(unit, mat, 1800, (i, c, api) => {
+  const x = (rng() - 0.5) * 84;
+  const z = (rng() - 0.5) * 84;
+  api.pos(x, 0, z).scale(0.6 + rng() * 1.6, 0.8 + Math.pow(rng(), 2.8) * 14, 0.6 + rng() * 1.6).attr("aInstA", c, rng(), rng(), 0, rng());
+});
+stage.add(city);
 
-// Inside render(out, s): render shadowRt, optional rtShafts via prePost(), then:
+// Inside render(out, s):
 stage.render(out, s, {
   bgPass: skyPass,
-  prePost: compositeShafts,
-  post: {
-    exposure: 1.06,
-    bloom: 0.28,
-    threshold: 0.95,
-    halation: 0.35,
-    tone: "agx",
-    aa: "fxaa",
-    contrast: 1.08,
-    saturation: 1.08,
-    vignette: 0.22,
-    grain: 0.018,
-  },
+  post: { ao: 0.62, aoRadius: 1.4, aoBias: 0.07, exposure: 1.04, bloom: 0.24, threshold: 0.96, halation: 0.28, tone: "agx", aa: "fxaa", contrast: 1.08, vignette: 0.18, grain: 0.016 },
 });
 ```
 
-### B. Seamless One-Take Boundary Rules
-Every transition boundary `A -> B` is audited across `[A_end, p=0.02, 0.25, 0.50, 0.75, 0.98, B_start]`:
-- **`seamInDiff ≤ 0.14`** and **`seamOutDiff ≤ 0.14`** (`createSurfaceTransition` aligns camera frustum at `p = 0`).
-- Honor `linked: true` when coordinating outgoing `s.exit` and incoming `s.enter` motion.
-- For `portal-in` / `portal-out`, align `B`'s initial beat-0 camera cleanly with `stage.projectQuad()`.
+### B. Live-World 3D Crossing Transition (`createLiveTransition`)
+```js
+// transitions.js
+import { createLiveTransition } from "superslide";
+export const enterAperture = createLiveTransition({ dur: 1.65, linked: true, host: "A", handoffStart: 0.985 });
+
+// Inside outgoing Scene A render(out, s):
+// Bind `s.liveTarget` (live rendered texture of Scene B!) onto the real 3D window/frame/sheet inside Scene A,
+// and drive Scene A's camera toward that 3D opening using `s.transP` (0 -> 1) until it fills the viewport cleanly.
+```
+
+### C. Depth-Layer Peel Transition (`createDepthTransition`)
+```js
+import { createDepthTransition } from "superslide";
+export const depthThreshold = createDepthTransition({
+  dur: 1.5,
+  linked: true,
+  frag: `
+    void main() {
+      float zA = depthNormA(vUv);
+      float k = p * p * (3.0 - 2.0 * p);
+      vec2 uvA = (vUv - 0.5) * mix(1.0, 0.82, k * (1.0 - zA)) + 0.5;
+      float edge = smoothstep(k - 0.035, k + 0.015, zA);
+      vec3 col = mix(texture(tB, vUv).rgb, texture(tA, clamp(uvA, 0.0, 1.0)).rgb, edge);
+      float rim = exp(-pow((zA - k) * 34.0, 2.0)) * sin(p * 3.14159) * 0.45;
+      o = vec4(col + vec3(0.95, 0.86, 0.72) * rim, 1.0);
+    }
+  `,
+});
+```
+
+---
+
+## 3. Automated Oracle Checks (`cli/oracle.js`)
+
+| Code | What It Catches | Gate Action |
+|---|---|---|
+| `STATIC_WALLPAPER` | Tiny uniform camera drift with `endToEndDiff < 0.085` and 4×4 `peakCellDiff < 0.17` | Redesign temporal arc at Stage 2 `--previz` |
+| `MEDIUM_MONOTONY` | 3+ consecutive scenes locked in identical `(medium, polarity, quietRatio)` bucket | Re-sequence polarity, breathing room, or visual medium |
+| `FLAT_LIGHTING` | Low-contrast overcast frame (`lumaStd < 0.135` or `p05..p95 < 0.42`; exempts crisp `medium: "graphic"` with `dynamicRange ≥ 0.55`) | Increase raking key/shadow split & tone curve |
+| `PALETTE_MONOTONY` | 3+ consecutive chromatic scenes within `40°` hue and `0.25` luma | Shift light temperature / spectral polarity |
+| `FLAT_GHOST_TRANSITION` | At `p = 0.50`, `> 36%` of changed pixels sit on a flat linear crossfade band between A and B | Switch to `createLiveTransition`, crisp `createDepthTransition`, or hard-occluded 3D carrier |
+| `SEAM_POP_IN / OUT` | Discontinuity `> 0.14` at transition entry (`0.02`) or exit (`0.98`) | Hard FAIL in `--strict` mode; align exit/enter states |
+| `PROSE_OVERLOAD / FLAT_TYPE_SCALE / PPT_SPLIT_MONOTONY` | Slide prose (`> 65` chars or `≥ 4` lines), weak headline hierarchy (`< 2.2×`), repeated left-column split | Trim copy to `notes[]` and sharpen type hierarchy |
+
+---
+
+## 4. Anchored Pairwise Blind Visual Critic Rubric
+
+Unanchored VLM grading suffers from "no bugs = 8.4/10" inflation. The Blind Critic **MUST**:
+1. Inspect **zero `.js` source files**.
+2. Read the candidate deck's `scene-*.png`, `scene-*-evo.png` (2×2 high-res 640×360/cell motion quad), `trans-*.png`, `seam-*-strip.png`, a **200% zoomed silhouette/text crop**, and `verify-report.json`.
+3. Compare each scene **side-by-side** against a **9.5/10 Craft Quality Anchor** for the same medium (evaluating **visual finish, lighting realism, geometric density, typography restraint, and scale drama ONLY** — never rewarding or demanding topic/layout similarity!). When reference thumbnails are extracted for local benchmarking, map:
+   - `graphic` → high-contrast Swiss wordmark / bold editorial print anchor
+   - `tactile` → curved 3D tactile printed sheet with soft cast penumbra anchor
+   - `architectural` → austere sunlit interior with dappled directional light & crisp linework anchor
+   - `world` → vast sunlit monolith/cityscape, nocturnal orbital lightfield, ocean specular sunset, or volumetric raymarched cavity anchor
+4. Explicitly write **"Gap vs. 9.5 Anchor"** for every scene *before* assigning numbers. Score relative to the anchor (`9.5` = indistinguishable theater/keynote mastery; `8.2` = genuinely approaches anchor bar with minor polish headroom; `6.5` = clean competent WebGL/indie-game look; `≤ 5.0` = primitive mockup / PPT slide).
+
+### Five Hard Auto-FAIL Craft Vetoes (ANY single hit = immediate `Verdict: FAIL`)
+1. **`VETO-TOY` · Toy / Primitive-Stacking / Repetitive Grid**: Recognizable loose basic shapes stacked as architecture/props, uniform rule-drawn procedural brick/tile seam lines, flat painted windows lacking depth/density, or simplistic lathe/sphere humanoid chess-piece figurines.
+2. **`VETO-PLAQUE` · Paste-On Signage / Generic Subtitle Chrome**: Large white/cream rectangle signage boxes pasted onto 3D geometry carrying flat dark text, repetitive `01 · TAG` headers, or monotonous corner-pasted subtitle typography with unrefined fallback fonts.
+3. **`VETO-WALLPAPER` · Static Wallpaper Evolution**: Across the 2×2 high-res `scene-*-evo.png` quad, the world looks nearly identical from start to finish (merely nudging the camera a few percent) with no dramatic structural, optical, scale, or kinetic event.
+4. **`VETO-FLAT-TRANS` · Flat 2D Ghost / Soft-Mask Transition**: Mid-transition frames (`trans-*.png` / `seam-*-strip.png`) read as blurry double-exposure crossfades, feathered circular alpha holes, or flat 2D screen slices rather than crisp depth-layered peeling, occlusion, or live 3D entity handoff.
+5. **`VETO-ARTIFACT` · Technical or Legibility Defect**: Visible aliasing/jaggies (including in 200% crop), z-fighting, geometry clipping, blown-out clipped glare masking text, floating detached objects lacking contact shadow/AO, or garbled/overlapping glyphs.
+
+### Seven Anchored Axes (`0` vetoes, EVERY axis `≥ 8.0 / 10`, Deck Mean `≥ 8.2 / 10` vs. 9.5 Anchor)
+1. **Material & Optical Credibility** (micro-roughness non-uniformity, contact shadow/SSAO grounding, believable specular/reflections/translucency — zero CG plastic)
+2. **Geometric Fidelity & Silhouette Complexity** (appropriate to medium: razor precision for `graphic`/`tactile`, intricate high-density detail or seamless continuous shaders for `world`)
+3. **Scale, Depth & Lighting Drama** (awe-inspiring scale contrast or austere lighting poetry; decisive warm/cool & light/dark structure)
+4. **Art Direction & Editorial Restraint** (single unmistakable visual thesis, courageous negative space, zero filler clutter, genuine medium contrast across the deck)
+5. **Typography & Information Craft** (confident font choice/pairing, hierarchy, kerning/alignment, native integration or kinetic data presence)
+6. **Motion Drama & Temporal Evolution** (irreversible physical/visual transformation readable across `scene-*-evo.png`, calm final reading hold)
+7. **Transition Craft & One-Take Continuity** *(multi-scene review)* (crisp depth separation or live 3D carrier crossing, zero mid-frame mushy ghosting, seamless entry/exit seams)

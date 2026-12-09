@@ -11,6 +11,7 @@ decks/*
 !decks/deep-zoom/
 !decks/recipes-demo/
 !decks/open-science/
+!decks/deep-time/
 .superslide-cache/
 .superslide-verify/
 .DS_Store

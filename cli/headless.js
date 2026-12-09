@@ -333,7 +333,7 @@ export async function runCapture(
  */
 export async function runVerify(
   deckDir,
-  { outDir = null, width = 1280, height = 720, measurePerf = true, gpu = false, strict = false } = {}
+  { outDir = null, width = 1280, height = 720, measurePerf = true, gpu = false, strict = false, previz = false } = {}
 ) {
   const absDir = path.resolve(deckDir);
   const targetDir = outDir
@@ -359,6 +359,7 @@ export async function runVerify(
       scenesMeta: window.__deck.scenes.map(s => ({
         id: s.id,
         title: s.title,
+        medium: s.medium || null,
         enterWith: s.enterWith || "fade",
         beats: s.beats.map(b => ({ dur: b.dur, delay: b.delay || 0, hold: b.hold ?? 2 }))
       }))
@@ -402,24 +403,45 @@ export async function runVerify(
       );
       await captureScreenshot(browser.cdp, pngPath, { format: "png" });
 
+      // High-resolution 2x2 evolution quad (1280x720 total, 640x360 per frame) for motion & detail review
+      const evoIndices = [0, 2, 3, 5].filter((idx) => idx < checkpoints.length);
+      await browser.cdp.eval(`window.__deck.test.sheetBegin(2, 2, 640, 360)`);
+      for (let eIdx = 0; eIdx < evoIndices.length; eIdx++) {
+        const cp = checkpoints[evoIndices[eIdx]];
+        await browser.cdp.eval(
+          `window.__deck.test.seek(${JSON.stringify(sc.id)}, ${cp.beat}, ${cp.sec})`
+        );
+        await browser.cdp.eval(
+          `window.__deck.test.sheetCapture(${eIdx}, ${JSON.stringify(cp.label)})`
+        );
+      }
+      const evoDataUrl = await browser.cdp.eval(`window.__deck.test.sheetEnd()`);
+      const evoPath = path.join(
+        targetDir,
+        `scene-${String(i + 1).padStart(2, "0")}-${sc.id}-evo.png`
+      );
+      saveDataUrlPng(evoPath, evoDataUrl);
+
       let perfMs = null;
-      if (measurePerf) {
+      if (measurePerf && !previz) {
         perfMs = await browser.cdp.eval(
           `Number(window.__deck.test.perf(${JSON.stringify(sc.id)}, 10).toFixed(2))`
         );
       }
 
-      sceneAuditInputs.push({ id: sc.id, legibility, samples });
+      sceneAuditInputs.push({ id: sc.id, medium: sc.medium, legibility, samples });
       sceneResults.push({
         index: i + 1,
         id: sc.id,
         title: sc.title,
+        medium: sc.medium,
         enterWith: sc.enterWith,
         beats: sc.beats.length,
         perfMs,
         legibility,
         screenshot: pngPath,
         strip: stripPath,
+        evo: evoPath,
         newErrors: errors.slice(errBefore),
       });
     }
@@ -541,6 +563,7 @@ export async function runVerify(
       deckDir: absDir,
       viewport: { width, height },
       gpu,
+      previz,
       glRenderer: glInfo?.renderer || null,
       strict,
       passed:

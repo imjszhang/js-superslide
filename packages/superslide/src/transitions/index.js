@@ -14,6 +14,7 @@ import {
 } from "./carry.js";
 import { createShaderTransition, createCompositeTransition } from "./custom.js";
 import { createSurfaceTransition } from "./surface.js";
+import { createDepthTransition, createLiveTransition } from "./depth.js";
 
 export {
   fade,
@@ -28,6 +29,8 @@ export {
   createShaderTransition,
   createCompositeTransition,
   createSurfaceTransition,
+  createDepthTransition,
+  createLiveTransition,
 };
 
 export * from "./helpers.js";

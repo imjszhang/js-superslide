@@ -5,6 +5,7 @@
 export * from "./math.js";
 export * from "./motion.js";
 export * from "./glsl.js";
+export * from "./geo.js";
 export * from "./fonts.js";
 export { createGfx } from "./gfx.js";
 export { createStage } from "./stage.js";
@@ -19,6 +20,8 @@ export {
   createCanvasTexture,
   createSurfaceTexture,
   drawEngravedText,
+  drawRollingCounter,
+  drawScaleRuler,
   createTextSDF,
 } from "./primitives.js";
 export { createDeck } from "./deck.js";

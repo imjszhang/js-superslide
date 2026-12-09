@@ -291,6 +291,137 @@ vec3 hemiBounceLight(
 }
 `;
 
+/**
+ * Style-neutral procedural math & multi-frequency surface primitives (GLSL 300 es, self-contained):
+ * - Domain-warped FBM, ridged multifractal, Worley/Voronoi cellular field, interleaved gradient noise
+ * - Triplanar procedural sampling & anisotropic brushed/fibrous micro-grain (zero repetitive grid motifs)
+ * - Screen-space derivative crisp hairline / grid / ring AA helpers (`aaLine`, `aaGrid`)
+ */
+export const GLSL_MATH = `
+float mIgn(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+float mHash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+vec2 mHash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+float mHash31(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float mNoise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(
+    mix(mHash21(i), mHash21(i + vec2(1.0, 0.0)), u.x),
+    mix(mHash21(i + vec2(0.0, 1.0)), mHash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+float mNoise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(
+    mix(
+      mix(mHash31(i), mHash31(i + vec3(1, 0, 0)), u.x),
+      mix(mHash31(i + vec3(0, 1, 0)), mHash31(i + vec3(1, 1, 0)), u.x),
+      u.y
+    ),
+    mix(
+      mix(mHash31(i + vec3(0, 0, 1)), mHash31(i + vec3(1, 0, 1)), u.x),
+      mix(mHash31(i + vec3(0, 1, 1)), mHash31(i + vec3(1, 1, 1)), u.x),
+      u.y
+    ),
+    u.z
+  );
+}
+float mFbm2(vec2 p, int oct) {
+  float s = 0.0, a = 0.5;
+  mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 8; i++) {
+    if (i >= oct) break;
+    s += a * mNoise2(p);
+    p = r * p * 2.03 + vec2(17.1, 31.7);
+    a *= 0.5;
+  }
+  return s;
+}
+float mRidge2(vec2 p, int oct) {
+  float s = 0.0, a = 0.5, w = 1.0;
+  mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 8; i++) {
+    if (i >= oct) break;
+    float n = 1.0 - abs(mNoise2(p) * 2.0 - 1.0);
+    n = n * n * w;
+    w = clamp(n * 1.85, 0.0, 1.0);
+    s += n * a;
+    p = r * p * 2.08 + vec2(9.2, 5.7);
+    a *= 0.5;
+  }
+  return s;
+}
+float mWarpFbm(vec2 p, float strength) {
+  vec2 q = vec2(mFbm2(p, 4), mFbm2(p + vec2(5.2, 1.3), 4));
+  vec2 r = vec2(mFbm2(p + q * strength + vec2(1.7, 9.2), 4), mFbm2(p + q * strength + vec2(8.3, 2.8), 4));
+  return mFbm2(p + r * strength, 5);
+}
+// Returns vec2(nearestDist, edgeDistToSecond) for crisp fracture/cell shading
+vec2 mVoronoi(vec2 p) {
+  vec2 n = floor(p), f = fract(p);
+  float d1 = 8.0, d2 = 8.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 oPt = mHash22(n + g);
+      vec2 r = g + oPt - f;
+      float d = dot(r, r);
+      if (d < d1) { d2 = d1; d1 = d; }
+      else if (d < d2) { d2 = d; }
+    }
+  }
+  return vec2(sqrt(d1), sqrt(d2) - sqrt(d1));
+}
+float mTriplanarFbm(vec3 wp, vec3 wn, float scale) {
+  vec3 w = pow(abs(normalize(wn)) + 1e-4, vec3(4.0));
+  w /= (w.x + w.y + w.z);
+  return mFbm2(wp.yz * scale, 4) * w.x
+       + mFbm2(wp.xz * scale, 4) * w.y
+       + mFbm2(wp.xy * scale, 4) * w.z;
+}
+vec3 mPerturbNormal3(vec3 wp, vec3 wn, float scale, float strength) {
+  float e = 0.015 / max(scale, 0.05);
+  float c0 = mNoise3(wp * scale) * 0.65 + mNoise3(wp * scale * 2.7) * 0.35;
+  float gx = (mNoise3((wp + vec3(e, 0, 0)) * scale) * 0.65 + mNoise3((wp + vec3(e, 0, 0)) * scale * 2.7) * 0.35) - c0;
+  float gy = (mNoise3((wp + vec3(0, e, 0)) * scale) * 0.65 + mNoise3((wp + vec3(0, e, 0)) * scale * 2.7) * 0.35) - c0;
+  float gz = (mNoise3((wp + vec3(0, 0, e)) * scale) * 0.65 + mNoise3((wp + vec3(0, 0, e)) * scale * 2.7) * 0.35) - c0;
+  vec3 grad = vec3(gx, gy, gz) / e;
+  vec3 surfGrad = grad - wn * dot(grad, wn);
+  return normalize(wn - surfGrad * strength);
+}
+float mAnisoGrain(vec2 p, vec2 stretch, float warp) {
+  float w = mFbm2(p * 1.4, 3) * warp;
+  float fine = mNoise2(vec2(p.x * stretch.x + w, p.y * stretch.y - w));
+  float micro = mNoise2(vec2(p.x * stretch.x * 3.1, p.y * stretch.y * 2.3 + w * 1.7));
+  return clamp(0.5 + (fine - 0.5) * 0.68 + (micro - 0.5) * 0.32, 0.0, 1.0);
+}
+float aaLine(float dist, float halfWidth) {
+  float fw = max(fwidth(dist), 1e-5);
+  return 1.0 - smoothstep(max(0.0, halfWidth - fw * 0.65), halfWidth + fw * 0.65, abs(dist));
+}
+float aaGrid(vec2 coord, float halfWidth) {
+  vec2 g = abs(fract(coord - 0.5) - 0.5) / max(fwidth(coord), vec2(1e-5));
+  float line = min(g.x, g.y);
+  return 1.0 - clamp(line - halfWidth, 0.0, 1.0);
+}
+`;
+
 export const FULLSCREEN_VERT = `precision highp float;
 in vec3 position;
 out vec2 vUv;

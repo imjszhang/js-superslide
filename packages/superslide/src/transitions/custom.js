@@ -19,6 +19,10 @@ uniform vec4 uCarryA, uCarryB;
  */
 export function createShaderTransition({
   dur = 1.4,
+  linked = true,
+  needsDepth = false,
+  liveA = false,
+  liveB = false,
   frag,
   uniforms = {},
   onFrame = null,
@@ -31,6 +35,10 @@ export function createShaderTransition({
 
   return {
     dur,
+    linked,
+    needsDepth,
+    liveA,
+    liveB,
     foley,
     create(ctx) {
       const pass = ctx.gfx.pass(
@@ -98,6 +106,10 @@ export function createShaderTransition({
  */
 export function createCompositeTransition({
   dur = 1.6,
+  linked = true,
+  needsDepth = false,
+  liveA = false,
+  liveB = false,
   setup,
   render,
   start = null,
@@ -110,6 +122,10 @@ export function createCompositeTransition({
 
   return {
     dur,
+    linked,
+    needsDepth,
+    liveA,
+    liveB,
     foley,
     create(ctx) {
       const state = setup(ctx);

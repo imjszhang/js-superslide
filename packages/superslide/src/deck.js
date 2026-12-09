@@ -184,8 +184,16 @@ export async function createDeck({
       this.inst.update(s);
     }
 
-    render(out) {
-      this.inst.render(out, this.s);
+    render(out, extra = null) {
+      const s = this.s;
+      s._wantDepth = Boolean(extra?.wantDepth);
+      s.liveTarget = extra?.liveTarget ?? null;
+      s.transP = extra?.transP ?? null;
+      try {
+        this.inst.render(out, s, extra || undefined);
+      } finally {
+        s._wantDepth = false;
+      }
     }
   }
 
@@ -432,6 +440,12 @@ export async function createDeck({
         tr.inst.render({
           A: rtB,
           B: rtB,
+          depthA: s._depth?.texture || null,
+          depthB: s._depth?.texture || null,
+          nearA: s._depth?.near ?? 0.1,
+          farA: s._depth?.far ?? 80,
+          nearB: s._depth?.near ?? 0.1,
+          farB: s._depth?.far ?? 80,
           p,
           out: rtOut,
           a: slot,
@@ -536,12 +550,30 @@ export async function createDeck({
       const rev = trans.reverse;
       const slotA = rev ? toSlot : fromSlot;
       const slotB = rev ? fromSlot : toSlot;
-      slotA.render(rtA);
-      slotB.render(rtB);
+      const pNorm = rev ? 1 - trans.p : trans.p;
+      const tDef = trans.T.def || {};
+      const wantDepth = Boolean(tDef.needsDepth);
+      const liveMode = tDef.live || (tDef.liveB ? "B" : tDef.liveA ? "A" : null);
+      if (liveMode === "B") {
+        slotB.render(rtB, { wantDepth, transP: pNorm });
+        slotA.render(rtA, { wantDepth, liveTarget: rtB.texture, transP: pNorm });
+      } else if (liveMode === "A") {
+        slotA.render(rtA, { wantDepth, transP: pNorm });
+        slotB.render(rtB, { wantDepth, liveTarget: rtA.texture, transP: pNorm });
+      } else {
+        slotA.render(rtA, { wantDepth, transP: pNorm });
+        slotB.render(rtB, { wantDepth, transP: pNorm });
+      }
       trans.T.inst.render({
         A: rtA,
         B: rtB,
-        p: rev ? 1 - trans.p : trans.p,
+        depthA: slotA.s._depth?.texture || null,
+        depthB: slotB.s._depth?.texture || null,
+        nearA: slotA.s._depth?.near ?? 0.1,
+        farA: slotA.s._depth?.far ?? 80,
+        nearB: slotB.s._depth?.near ?? 0.1,
+        farB: slotB.s._depth?.far ?? 80,
+        p: pNorm,
         out: rtOut,
         a: slotA,
         b: slotB,
@@ -551,7 +583,7 @@ export async function createDeck({
       });
       finalTarget = rtOut;
     } else {
-      slots[cur].render(rtA);
+      slots[cur].render(rtA, null);
     }
     renderHud(finalTarget);
     return finalTarget;

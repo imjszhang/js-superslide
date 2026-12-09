@@ -501,8 +501,10 @@ async function main() {
       height,
       gpu: Boolean(flags.gpu),
       strict: Boolean(flags.strict),
+      previz: Boolean(flags.previz),
     });
-    console.log(`\nSuperSlide Verification Report (${report.passed ? "PASS" : "FAIL"})`);
+    const modeLabel = report.previz ? "PREVIZ " : "";
+    console.log(`\nSuperSlide ${modeLabel}Verification Report (${report.passed ? "PASS" : "FAIL"})`);
     console.log(`Report JSON: ${reportPath}`);
     if (report.glRenderer) {
       console.log(`Renderer: ${report.glRenderer} (mode=${report.gpu ? "gpu" : "auto"})`);
@@ -514,9 +516,16 @@ async function main() {
       const legInfo = sc.legibility
         ? ` | text=${legSt}(${sc.legibility.blockCount})`
         : "";
-      const stripStr = sc.strip ? ` + ${path.basename(sc.strip)}` : "";
+      const cInfo = report.craft?.perScene?.find((x) => x.id === sc.id);
+      const evoStr =
+        cInfo?.motion?.endToEndDiff !== null && cInfo?.motion?.endToEndDiff !== undefined
+          ? ` | evo=${cInfo.motion.endToEndDiff}/${cInfo.motion.peakCellDiff}`
+          : "";
+      const bucketStr = cInfo?.visualBucket ? ` | ${cInfo.visualBucket}` : "";
+      const perfStr = sc.perfMs === null ? "skip" : `${sc.perfMs}ms`;
+      const stripStr = sc.evo ? ` + ${path.basename(sc.evo)}` : sc.strip ? ` + ${path.basename(sc.strip)}` : "";
       console.log(
-        `  [${st}] #${sc.index} ${sc.id.padEnd(12)} | enter=${sc.enterWith.padEnd(14)} | beats=${sc.beats} | perf=${sc.perfMs}ms${legInfo} | ${path.basename(sc.screenshot)}${stripStr}`
+        `  [${st}] #${sc.index} ${sc.id.padEnd(12)} | enter=${sc.enterWith.padEnd(14)} | beats=${sc.beats} | perf=${perfStr}${evoStr}${bucketStr}${legInfo} | ${path.basename(sc.screenshot)}${stripStr}`
       );
       if (sc.legibility?.issues?.length) {
         for (const iss of sc.legibility.issues) {
@@ -531,8 +540,12 @@ async function main() {
       );
       const hasContFail = bCont?.issues?.some((x) => x.level === "FAIL");
       const st = tr.newErrors.length || (report.strict && hasContFail) ? "FAIL" : "OK  ";
+      const ghostStr =
+        bCont?.ghostRatio !== null && bCont?.ghostRatio !== undefined
+          ? ` ghost=${Math.round(bCont.ghostRatio * 100)}%`
+          : "";
       const contStr = bCont
-        ? ` | seamIn=${bCont.seamInDiff} seamOut=${bCont.seamOutDiff} score=${bCont.score}/100`
+        ? ` | seamIn=${bCont.seamInDiff} seamOut=${bCont.seamOutDiff}${ghostStr} score=${bCont.score}/100`
         : "";
       const seamFile = tr.seamStrip ? ` + ${path.basename(tr.seamStrip)}` : "";
       console.log(

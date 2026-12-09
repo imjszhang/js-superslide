@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import { clamp, ease, hexToRgb } from "./math.js";
 import { chase } from "./motion.js";
+import { fontCss } from "./fonts.js";
 
 export const SELECT_COLOR = "#2b5cff";
 
@@ -561,6 +562,8 @@ export function drawEngravedText(
     x = 0,
     y = 0,
     font = "700 180px sans-serif",
+    preset = null,
+    size = 180,
     color = "#1f2429",
     align = "center",
     baseline = "middle",
@@ -575,7 +578,7 @@ export function drawEngravedText(
   const str = String(text);
   if (!str) return;
   c2d.save();
-  c2d.font = font;
+  c2d.font = preset ? fontCss(preset, size) : font;
   c2d.textBaseline = baseline;
   c2d.globalAlpha = alpha;
 
@@ -604,6 +607,166 @@ export function drawEngravedText(
     paint(depthColor, depthOffset[0], depthOffset[1]);
   }
   paint(color, 0, 0);
+  c2d.restore();
+}
+
+/**
+ * Draw a mechanical vertical-drum rolling numeric counter onto Canvas2D using bundled tabular fonts.
+ * Each fractional decimal place smoothly scrolls downward with vertical clipping and edge fade.
+ */
+export function drawRollingCounter(
+  c2d,
+  {
+    value = 0,
+    x = 0,
+    y = 0,
+    size = 96,
+    preset = "mono",
+    font = null,
+    color = "#f2f4f8",
+    decimals = 1,
+    prefix = "",
+    suffix = "",
+    separator = ",",
+    align = "left",
+    slotHeight = 1.18,
+    alpha = 1,
+  } = {}
+) {
+  const safeVal = Number.isFinite(value) ? value : 0;
+  const neg = safeVal < 0;
+  const absVal = Math.abs(safeVal);
+  const scale = Math.pow(10, Math.max(0, decimals));
+  const scaled = absVal * scale;
+  const baseInt = Math.floor(scaled);
+  const frac = scaled - baseInt;
+
+  const formatDigits = (nInt) => {
+    const raw = String(nInt).padStart(decimals + 1, "0");
+    const intPartRaw = decimals > 0 ? raw.slice(0, -decimals) : raw;
+    const decPart = decimals > 0 ? raw.slice(-decimals) : "";
+    const intPart = separator ? intPartRaw.replace(/\B(?=(\d{3})+(?!\d))/g, separator) : intPartRaw;
+    return (neg ? "-" : "") + intPart + (decimals > 0 ? "." + decPart : "");
+  };
+
+  const strCur = formatDigits(baseInt);
+  const strNext = formatDigits(baseInt + 1).padStart(strCur.length, " ");
+
+  c2d.save();
+  c2d.font = font || fontCss(preset, size);
+  c2d.fillStyle = color;
+  c2d.textBaseline = "middle";
+  c2d.textAlign = "center";
+  c2d.globalAlpha = alpha;
+
+  const digitW = c2d.measureText("0").width * 1.02;
+  const preW = prefix ? c2d.measureText(prefix).width : 0;
+  const sufW = suffix ? c2d.measureText(suffix).width : 0;
+  const widths = [...strCur].map((ch) => (/\d/.test(ch) ? digitW : c2d.measureText(ch).width));
+  const totalW = preW + widths.reduce((a, b) => a + b, 0) + sufW;
+  let cx = align === "center" ? x - totalW * 0.5 : align === "right" ? x - totalW : x;
+
+  if (prefix) {
+    c2d.textAlign = "left";
+    c2d.fillText(prefix, cx, y);
+    cx += preW;
+  }
+
+  const h = size * slotHeight;
+  const roll = frac * frac * (3 - 2 * frac);
+  for (let i = 0; i < strCur.length; i++) {
+    const w = widths[i];
+    const chA = strCur[i];
+    const chB = strNext[i];
+    const midX = cx + w * 0.5;
+    if (chA !== chB && /\d/.test(chB) && frac > 0.002 && frac < 0.998) {
+      c2d.save();
+      c2d.beginPath();
+      c2d.rect(cx - 2, y - h * 0.50, w + 4, h * 1.00);
+      c2d.clip();
+      c2d.textAlign = "center";
+      if (/\d/.test(chA)) {
+        c2d.globalAlpha = alpha * (1 - roll * 0.72);
+        c2d.fillText(chA, midX, y - roll * h * 1.06);
+      }
+      c2d.globalAlpha = alpha * (0.28 + roll * 0.72);
+      c2d.fillText(chB, midX, y + (1 - roll) * h * 1.06);
+      c2d.restore();
+    } else {
+      c2d.textAlign = "center";
+      c2d.globalAlpha = alpha;
+      c2d.fillText(frac >= 0.998 && /\d/.test(chB) ? chB : chA, midX, y);
+    }
+    cx += w;
+  }
+
+  if (suffix) {
+    c2d.textAlign = "left";
+    c2d.globalAlpha = alpha;
+    c2d.fillText(suffix, cx, y);
+  }
+  c2d.restore();
+  return totalW;
+}
+
+/**
+ * Draw a precision hairline calibration ruler / dimension bracket onto Canvas2D.
+ */
+export function drawScaleRuler(
+  c2d,
+  {
+    x = 0,
+    y = 0,
+    length = 320,
+    horizontal = true,
+    majorTicks = 4,
+    minorPerMajor = 4,
+    tickSize = 14,
+    lineWidth = 1.5,
+    color = "rgba(20, 24, 28, 0.82)",
+    label = "",
+    labelOffset = 22,
+    preset = "mono",
+    labelSize = 20,
+    alpha = 1,
+  } = {}
+) {
+  const totalMinor = Math.max(1, majorTicks * Math.max(1, minorPerMajor));
+  c2d.save();
+  c2d.globalAlpha = alpha;
+  c2d.strokeStyle = color;
+  c2d.fillStyle = color;
+  c2d.lineWidth = lineWidth;
+  c2d.beginPath();
+  if (horizontal) {
+    c2d.moveTo(x, y);
+    c2d.lineTo(x + length, y);
+  } else {
+    c2d.moveTo(x, y);
+    c2d.lineTo(x, y + length);
+  }
+  for (let i = 0; i <= totalMinor; i++) {
+    const t = i / totalMinor;
+    const isMajor = i % Math.max(1, minorPerMajor) === 0;
+    const h = isMajor ? tickSize : tickSize * 0.48;
+    if (horizontal) {
+      const px = x + t * length;
+      c2d.moveTo(px, y - h * 0.5);
+      c2d.lineTo(px, y + h * 0.5);
+    } else {
+      const py = y + t * length;
+      c2d.moveTo(x - h * 0.5, py);
+      c2d.lineTo(x + h * 0.5, py);
+    }
+  }
+  c2d.stroke();
+  if (label) {
+    c2d.font = fontCss(preset, labelSize);
+    c2d.textAlign = "center";
+    c2d.textBaseline = "middle";
+    if (horizontal) c2d.fillText(label, x + length * 0.5, y + labelOffset);
+    else c2d.fillText(label, x + labelOffset, y + length * 0.5);
+  }
   c2d.restore();
 }
 
@@ -645,7 +808,14 @@ export function createSurfaceTexture({
       c2d.fillRect(0, 0, canvas.width, canvas.height);
     }
     if (typeof fn === "function") {
-      fn(c2d, { width: canvas.width, height: canvas.height, drawEngravedText });
+      fn(c2d, {
+        width: canvas.width,
+        height: canvas.height,
+        drawEngravedText,
+        drawRollingCounter,
+        drawScaleRuler,
+        fontCss,
+      });
     }
     tex.needsUpdate = true;
     return handle;

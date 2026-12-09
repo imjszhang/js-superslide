@@ -171,12 +171,49 @@ export function computeRgbDiff(rgbA, rgbB) {
 }
 
 function summarizeSampleTone(sample) {
-  if (!sample) return { lumaMean: null, lumaStd: null, dynamicRange: null, effectiveRange: null, satMean: null, hueDeg: null };
-  let { lumaMean = null, lumaStd = null, dynamicRange = null, p05Luma = null, p95Luma = null, satMean = null, hueDeg = undefined } = sample;
+  if (!sample) {
+    return {
+      lumaMean: null,
+      lumaStd: null,
+      dynamicRange: null,
+      p05Luma: null,
+      p95Luma: null,
+      effectiveRange: null,
+      satMean: null,
+      hueDeg: null,
+      edgeDensity: null,
+      quietRatio: null,
+    };
+  }
+  let {
+    lumaMean = null,
+    lumaStd = null,
+    dynamicRange = null,
+    p05Luma = null,
+    p95Luma = null,
+    satMean = null,
+    hueDeg = undefined,
+    edgeDensity = null,
+    quietRatio = null,
+  } = sample;
   const rgb = sample.rgb;
-  if (Array.isArray(rgb) && rgb.length >= 3 && (p05Luma === null || p95Luma === null || satMean === null || hueDeg === undefined || lumaMean === null || lumaStd === null)) {
-    const nPx = Math.floor(rgb.length / 3);
+  const w = sample.w || 0;
+  const h = sample.h || 0;
+  const hasGrid = w >= 16 && h >= 16 && Array.isArray(rgb) && rgb.length >= w * h * 3;
+  const needTone =
+    Array.isArray(rgb) &&
+    rgb.length >= 3 &&
+    (p05Luma === null ||
+      p95Luma === null ||
+      satMean === null ||
+      hueDeg === undefined ||
+      lumaMean === null ||
+      lumaStd === null);
+  let lumGrid = null;
+  if (needTone || (hasGrid && (edgeDensity === null || quietRatio === null))) {
+    const nPx = hasGrid ? w * h : Math.floor(rgb.length / 3);
     const lumas = new Float32Array(nPx);
+    if (hasGrid) lumGrid = new Float32Array(nPx);
     let sum = 0;
     let sumSq = 0;
     let satSum = 0;
@@ -189,39 +226,157 @@ function summarizeSampleTone(sample) {
       const bn = rgb[i * 3 + 2] / 255;
       const lum = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
       lumas[i] = lum;
-      sum += lum;
-      sumSq += lum * lum;
-      const mx = Math.max(rn, gn, bn);
-      const mn = Math.min(rn, gn, bn);
-      const d = mx - mn;
-      if (mx > 1e-4) satSum += d / mx;
-      if (d > 0.04) {
-        let h6 = 0;
-        if (mx === rn) h6 = ((gn - bn) / d) % 6;
-        else if (mx === gn) h6 = (bn - rn) / d + 2;
-        else h6 = (rn - gn) / d + 4;
-        const rad = (h6 * Math.PI) / 3;
-        cosH += d * Math.cos(rad);
-        sinH += d * Math.sin(rad);
-        hw += d;
+      if (lumGrid) lumGrid[i] = lum;
+      if (needTone) {
+        sum += lum;
+        sumSq += lum * lum;
+        const mx = Math.max(rn, gn, bn);
+        const mn = Math.min(rn, gn, bn);
+        const d = mx - mn;
+        if (mx > 1e-4) satSum += d / mx;
+        if (d > 0.04) {
+          let h6 = 0;
+          if (mx === rn) h6 = ((gn - bn) / d) % 6;
+          else if (mx === gn) h6 = (bn - rn) / d + 2;
+          else h6 = (rn - gn) / d + 4;
+          const rad = (h6 * Math.PI) / 3;
+          cosH += d * Math.cos(rad);
+          sinH += d * Math.sin(rad);
+          hw += d;
+        }
       }
     }
-    lumas.sort();
-    const minL = lumas[0];
-    const maxL = lumas[nPx - 1];
-    if (p05Luma === null) p05Luma = Number(lumas[Math.floor((nPx - 1) * 0.05)].toFixed(4));
-    if (p95Luma === null) p95Luma = Number(lumas[Math.floor((nPx - 1) * 0.95)].toFixed(4));
-    if (lumaMean === null) lumaMean = Number((sum / nPx).toFixed(4));
-    if (lumaStd === null) lumaStd = Number(Math.sqrt(Math.max(0, sumSq / nPx - (sum / nPx) ** 2)).toFixed(4));
-    if (dynamicRange === null) dynamicRange = Number((maxL - minL).toFixed(4));
-    if (satMean === null) satMean = Number((satSum / nPx).toFixed(4));
-    if (hueDeg === undefined) {
-      hueDeg = hw / nPx > 0.025 ? Number((((Math.atan2(sinH, cosH) * 180) / Math.PI + 360) % 360).toFixed(1)) : null;
+    if (needTone) {
+      lumas.sort();
+      const minL = lumas[0];
+      const maxL = lumas[nPx - 1];
+      if (p05Luma === null) p05Luma = Number(lumas[Math.floor((nPx - 1) * 0.05)].toFixed(4));
+      if (p95Luma === null) p95Luma = Number(lumas[Math.floor((nPx - 1) * 0.95)].toFixed(4));
+      if (lumaMean === null) lumaMean = Number((sum / nPx).toFixed(4));
+      if (lumaStd === null) lumaStd = Number(Math.sqrt(Math.max(0, sumSq / nPx - (sum / nPx) ** 2)).toFixed(4));
+      if (dynamicRange === null) dynamicRange = Number((maxL - minL).toFixed(4));
+      if (satMean === null) satMean = Number((satSum / nPx).toFixed(4));
+      if (hueDeg === undefined) {
+        hueDeg = hw / nPx > 0.025 ? Number((((Math.atan2(sinH, cosH) * 180) / Math.PI + 360) % 360).toFixed(1)) : null;
+      }
+    }
+    if (lumGrid && (edgeDensity === null || quietRatio === null)) {
+      let edges = 0;
+      let quiet = 0;
+      const total = (w - 2) * (h - 2);
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const i = row + x;
+          const gx = Math.abs(lumGrid[i + 1] - lumGrid[i - 1]);
+          const gy = Math.abs(lumGrid[i + w] - lumGrid[i - w]);
+          const g = gx + gy;
+          if (g > 0.11) edges++;
+          else if (g < 0.026) quiet++;
+        }
+      }
+      edgeDensity = Number((edges / Math.max(1, total)).toFixed(4));
+      quietRatio = Number((quiet / Math.max(1, total)).toFixed(4));
     }
   }
   const effectiveRange =
     p05Luma !== null && p95Luma !== null ? Number((p95Luma - p05Luma).toFixed(4)) : dynamicRange;
-  return { lumaMean, lumaStd, dynamicRange, p05Luma, p95Luma, effectiveRange, satMean, hueDeg: hueDeg ?? null };
+  return {
+    lumaMean,
+    lumaStd,
+    dynamicRange,
+    p05Luma,
+    p95Luma,
+    effectiveRange,
+    satMean,
+    hueDeg: hueDeg ?? null,
+    edgeDensity,
+    quietRatio,
+  };
+}
+
+function computeGridEvolution(sampleA, sampleB, cols = 8, rows = 4) {
+  if (!sampleA || !sampleB) return null;
+  const w = sampleA.w || 0;
+  const h = sampleA.h || 0;
+  if (w < 16 || h < 16 || sampleB.w !== w || sampleB.h !== h) return null;
+  const a = sampleA.rgb;
+  const b = sampleB.rgb;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length < w * h * 3 || b.length < w * h * 3) return null;
+  // Compare box-averaged macro region colors so tiny camera jitter over high-frequency noise
+  // cannot masquerade as meaningful structural or lighting evolution.
+  const cells = [];
+  for (let ry = 0; ry < rows; ry++) {
+    const y0 = Math.floor((ry * h) / rows);
+    const y1 = Math.floor(((ry + 1) * h) / rows);
+    for (let cx = 0; cx < cols; cx++) {
+      const x0 = Math.floor((cx * w) / cols);
+      const x1 = Math.floor(((cx + 1) * w) / cols);
+      let ar = 0, ag = 0, ab = 0, br = 0, bg = 0, bb = 0, n = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const i = (y * w + x) * 3;
+          ar += a[i]; ag += a[i + 1]; ab += a[i + 2];
+          br += b[i]; bg += b[i + 1]; bb += b[i + 2];
+          n++;
+        }
+      }
+      if (!n) {
+        cells.push(0);
+      } else {
+        const d = (Math.abs(ar - br) + Math.abs(ag - bg) + Math.abs(ab - bb)) / (n * 3 * 255);
+        cells.push(d);
+      }
+    }
+  }
+  const peakCellDiff = Number(Math.max(...cells).toFixed(4));
+  const meanCellDiff = Number((cells.reduce((s, v) => s + v, 0) / cells.length).toFixed(4));
+  const blockCv = coeffVar(cells);
+  return { endToEndDiff: meanCellDiff, peakCellDiff, blockCv };
+}
+
+function computeGhostBlendRatio(aSample, midSample, bSample) {
+  if (!aSample || !midSample || !bSample) return null;
+  const w = aSample.w || 0;
+  const h = aSample.h || 0;
+  if (w < 16 || h < 16 || midSample.w !== w || midSample.h !== h || bSample.w !== w || bSample.h !== h) {
+    return null;
+  }
+  const a = aSample.rgb;
+  const m = midSample.rgb;
+  const b = bSample.rgb;
+  const nPx = w * h;
+  if (!Array.isArray(a) || !Array.isArray(m) || !Array.isArray(b) || a.length < nPx * 3) return null;
+  let diffCount = 0;
+  let ghostCount = 0;
+  for (let i = 0; i < nPx; i++) {
+    const k = i * 3;
+    const ar = a[k] / 255;
+    const ag = a[k + 1] / 255;
+    const ab = a[k + 2] / 255;
+    const mr = m[k] / 255;
+    const mg = m[k + 1] / 255;
+    const mb = m[k + 2] / 255;
+    const br = b[k] / 255;
+    const bg = b[k + 1] / 255;
+    const bb = b[k + 2] / 255;
+    const dr = br - ar;
+    const dg = bg - ag;
+    const db = bb - ab;
+    const lenSq = dr * dr + dg * dg + db * db;
+    if (lenSq < 0.025) continue;
+    diffCount++;
+    const t = ((mr - ar) * dr + (mg - ag) * dg + (mb - ab) * db) / lenSq;
+    if (t <= 0.18 || t >= 0.82) continue;
+    const rr = mr - (ar + dr * t);
+    const rg = mg - (ag + dg * t);
+    const rb = mb - (ab + db * t);
+    if (rr * rr + rg * rg + rb * rb < 0.018) {
+      ghostCount++;
+    }
+  }
+  if (diffCount < 120) return { ghostRatio: 0, diffCount };
+  return { ghostRatio: Number((ghostCount / diffCount).toFixed(4)), diffCount };
 }
 
 function circularHueDiff(a, b) {
@@ -237,9 +392,12 @@ export function analyzeSceneCraft(scenesAudit = []) {
   let leftSplitStreak = 0;
   let paletteStreak = 0;
   let prevTone = null;
+  let mediumStreak = 0;
+  let prevBucket = null;
 
   for (const item of scenesAudit) {
     const id = item.id || "unknown";
+    const medium = item.medium || null;
     const craft = item.legibility?.craft || {};
     const totalChars = craft.totalChars ?? 0;
     const maxBlockLines = craft.maxBlockLines ?? 0;
@@ -256,7 +414,9 @@ export function analyzeSceneCraft(scenesAudit = []) {
     const midMotion = diffs.length >= 4 ? Number(((diffs[2] + diffs[3]) * 0.5).toFixed(4)) : 0;
     const settleMotion = diffs.length >= 5 ? Number(diffs[diffs.length - 1].toFixed(4)) : 0;
     const totalMotion = Number(diffs.reduce((a, b) => a + b, 0).toFixed(4));
+    const firstSample = samples[0] || null;
     const endSample = samples[samples.length - 1] || null;
+    const gridEvo = samples.length >= 2 ? computeGridEvolution(firstSample, endSample) : null;
     const tone = summarizeSampleTone(endSample);
 
     const sceneIssues = [];
@@ -274,8 +434,19 @@ export function analyzeSceneCraft(scenesAudit = []) {
       const msg = `Scene "${id}" shows almost no visual change across filmstrip (totalMotion=${totalMotion}).`;
       sceneIssues.push({ code: "STAGNANT_SCENE", detail: msg });
       warnings.push(msg);
+    } else if (
+      samples.length >= 4 &&
+      gridEvo &&
+      ((gridEvo.endToEndDiff < 0.085 && gridEvo.peakCellDiff < 0.28) ||
+        (gridEvo.endToEndDiff < 0.095 && gridEvo.peakCellDiff < 0.19))
+    ) {
+      const msg = `Scene "${id}" reads like a static wallpaper (endToEndDiff=${gridEvo.endToEndDiff}, peakCellDiff=${gridEvo.peakCellDiff}) — add an irreversible focal or spatial transformation.`;
+      sceneIssues.push({ code: "STATIC_WALLPAPER", detail: msg });
+      warnings.push(msg);
     }
+    const isCrispGraphic = medium === "graphic" && (tone.dynamicRange ?? 0) >= 0.55;
     if (
+      !isCrispGraphic &&
       tone.lumaStd !== null &&
       tone.effectiveRange !== null &&
       (tone.lumaStd < 0.135 || tone.effectiveRange < 0.42)
@@ -283,6 +454,27 @@ export function analyzeSceneCraft(scenesAudit = []) {
       const msg = `Scene "${id}" has flat, low-contrast lighting (lumaStd=${tone.lumaStd}, p05..p95=${tone.effectiveRange}) — sharpen key-vs-shadow light ratio.`;
       sceneIssues.push({ code: "FLAT_LIGHTING", detail: msg });
       warnings.push(msg);
+    }
+
+    let visualBucket = null;
+    if (tone.lumaMean !== null && tone.quietRatio !== null) {
+      const pol = tone.lumaMean < 0.24 ? "dark" : tone.lumaMean > 0.58 ? "light" : "mid";
+      const dens = tone.quietRatio >= 0.68 ? "minimal" : tone.quietRatio < 0.34 ? "dense" : "balanced";
+      visualBucket = medium ? `${medium}:${pol}:${dens}` : `${pol}:${dens}`;
+      if (visualBucket === prevBucket) {
+        mediumStreak++;
+      } else {
+        mediumStreak = 1;
+        prevBucket = visualBucket;
+      }
+      if (mediumStreak >= 3) {
+        const msg = `Consecutive uniform visual medium/density streak through scene "${id}" (${mediumStreak} scenes in bucket "${visualBucket}") — contrast negative space, polarity, or medium.`;
+        sceneIssues.push({ code: "MEDIUM_MONOTONY", detail: msg });
+        warnings.push(msg);
+      }
+    } else {
+      mediumStreak = 0;
+      prevBucket = null;
     }
 
     const isChromatic = tone.satMean !== null && tone.satMean >= 0.14 && tone.hueDeg !== null && tone.lumaMean !== null;
@@ -320,6 +512,8 @@ export function analyzeSceneCraft(scenesAudit = []) {
 
     perScene.push({
       id,
+      medium,
+      visualBucket,
       totalChars,
       maxBlockLines,
       scaleRatio,
@@ -333,7 +527,18 @@ export function analyzeSceneCraft(scenesAudit = []) {
       effectiveRange: tone.effectiveRange,
       satMean: tone.satMean,
       hueDeg: tone.hueDeg,
-      motion: { earlyMotion, midMotion, settleMotion, totalMotion, diffs },
+      edgeDensity: tone.edgeDensity,
+      quietRatio: tone.quietRatio,
+      motion: {
+        earlyMotion,
+        midMotion,
+        settleMotion,
+        totalMotion,
+        endToEndDiff: gridEvo?.endToEndDiff ?? null,
+        peakCellDiff: gridEvo?.peakCellDiff ?? null,
+        blockCv: gridEvo?.blockCv ?? null,
+        diffs,
+      },
       issues: sceneIssues,
     });
   }
@@ -457,6 +662,16 @@ export function analyzeBoundaryContinuity(boundaries = []) {
       );
     }
 
+    const ghost = computeGhostBlendRatio(s.aEnd, s.p50, s.bStart);
+    if (ghost && ghost.ghostRatio > 0.36) {
+      addIssue(
+        "WARN",
+        "FLAT_GHOST_TRANSITION",
+        `Transition "${b.transition}" shows heavy double-exposure ghost blending at p=0.50 (${Math.round(ghost.ghostRatio * 100)}% of changed pixels lie on flat linear A->B mix) — use depth-peel, occlusion, or live 3D handoff.`,
+        18
+      );
+    }
+
     if (b.reverseOk === false) {
       addIssue("FAIL", "REVERSE_ERROR", `Reverse transition smoke check threw error on ${b.from} <- ${b.to}.`, 30);
     }
@@ -473,6 +688,7 @@ export function analyzeBoundaryContinuity(boundaries = []) {
       seamOutDiff,
       midSteps,
       totalMid,
+      ghostRatio: ghost?.ghostRatio ?? null,
       maxMidShare,
       lumaJump,
       hasCarryA: Boolean(b.hasCarryA),
