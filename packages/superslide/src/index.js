@@ -3,6 +3,7 @@
  */
 
 export * from "./math.js";
+export * from "./motion.js";
 export * from "./glsl.js";
 export * from "./fonts.js";
 export { createGfx } from "./gfx.js";

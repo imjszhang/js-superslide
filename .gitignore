@@ -3,6 +3,7 @@ dist/
 inbox/
 decks/*
 !decks/showcase/
+!decks/motion-demo/
 .superslide-cache/
 .superslide-verify/
 .DS_Store

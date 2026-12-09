@@ -925,6 +925,9 @@ export async function createDeck({
           masterGain: audio.masterGain ?? 0.75,
           musicGain: audio.musicGain ?? 0.42,
           sr: 48000,
+          ducking: audio.ducking ?? true,
+          uiHighpassHz: audio.uiHighpassHz ?? 240,
+          maxPeak: audio.maxPeak ?? 0.86,
         });
         return {
           bytes: exportWav.length,

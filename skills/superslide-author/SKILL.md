@@ -6,47 +6,56 @@ description: Author, visually verify, and build GPU-powered single-file HTML pre
 # SuperSlide Authoring Guide for AI Agents
 
 Use this workflow to create high-craft, GPU-rendered, zero-dependency single-file HTML presentations with `js-superslide`.
+Read [references/craft.md](references/craft.md) for rhythm, continuity/carry, text legibility, and audio mixing standards before authoring custom scenes.
 
 ## 1. End-to-End Authoring Workflow
 
+### Phase 0 · Concept Proposal (Before Coding)
+For any new deck, propose **2–3 distinct visual concepts** instead of jumping straight into default recipe cards:
+- **Core visual metaphor**: what spatial world or physical surface holds the presentation?
+- **Theme / Look**: pick from `THEMES` (`editorialDark`, `swissLight`, `cinemaWarm`, `blueprint`) or define a cohesive deck palette & lighting mood.
+- **Carry thread**: what survives across scene boundaries (`portal-in`/`portal-out` target quads, `fold` landing `anchor`, `SelectBox.chase` visual lock-on, or a persistent spatial motif)?
+
+Wait for concept selection when working interactively, or pick the strongest concept when asked to execute end-to-end.
+
+### Phase 1 · Beat Sheet & Rhythm Contract
+Before writing scene code, sketch a **beat sheet** (`sceneId · beats[] · dur/hold · what moves · what rests · what carries`):
+- **Vary beat and hold durations**: contrast punchy action beats (`dur: 0.9–1.6s`) with calm reading holds (`hold: 2.5–5.0s`). Equal-length beats make even WebGL slides feel like a slideshow.
+- **Include stillness windows**: let `handFloat` settle (`weight -> 0`) and text finish settling during reading holds so important statements land cleanly.
+- **Declare boundary carry**: every transition should feel earned—use `portal-in`/`portal-out` with `portal.in(s)` / `portal.out(s)` or `fold` with `anchor(s)` for continuous camera/object carry, and reserve `fade` / `line` for deliberate breath or chapter breaks.
+
+### Phase 2 · Scaffold & Author
 1. **Scaffold a deck**
    ```bash
    node cli/superslide.js new <deck-name>
    ```
    This creates `decks/<deck-name>/{deck.config.js, index.js, scenes/, assets/}`.
 
-2. **Plan the narrative & visual rhythm first**
-   - Aim for **6–12 scenes**, each with **1–3 beats** and clear speaker notes (`notes[]`).
-   - Alternate visual density and pacing:
-     - Use **Layer 2 Recipes** (`createTitleScene`, `createStatementScene`, `createSplitScene`, `createGalleryScene`) for clean typographic, narrative, comparison, and recap slides.
-     - Use **Layer 1 Custom Scenes** (Three.js 3D, GLSL `gfx.pass()`, `gfx.post()` Bloom + AgX, `TextBlock.in3D()`, `SelectBox`) for 2–3 signature hero/climax slides.
-   - Choose transitions (`enterWith`) deliberately to match narrative meaning—don't spam heavy transitions on every single slide:
-     - Quiet cut / rhythm: `fade`, `line`
-     - Spatial zoom / reveal: `portal-in`, `portal-out`
-     - Thematic physical shifts: `fold`, `wash`, `flaps`, `slam`, `daybreak`, `tear`
+2. **Author scenes under `decks/<deck-name>/scenes/`** and register them in `decks/<deck-name>/index.js`:
+   - Use **Layer 2 Recipes** (`createTitleScene`, `createStatementScene`, `createSplitScene`, `createGalleryScene`) for clean typographic, narrative, comparison, and recap slides.
+   - Use **Layer 1 Custom Scenes** (Three.js 3D, GLSL `gfx.pass()`, `gfx.post()` Bloom + AgX, `TextBlock.in3D()`, `motion.js` primitives, `SelectBox.chase`) for hero/climax slides.
+   - Use deterministic `f(t)` motion functions (`spring`, `chase`, `cameraTrack`, `cameraShake`, `handFloat`) instead of stateful frame accumulators so `deck.test.seek()` and `export` remain 100% deterministic.
 
-3. **Author scenes under `decks/<deck-name>/scenes/`** and register them in `decks/<deck-name>/index.js`.
+### Phase 3 · Mandatory Headless Visual Verification Loop
+```bash
+node cli/superslide.js verify decks/<deck-name>
+```
+- Read `decks/<deck-name>/.superslide-verify/verify-report.json`.
+- Ensure `passed === true` (zero JS exceptions and zero WebGL/GLSL shader compile errors).
+- Check per-scene `perfMs` (target `< 16ms` on hardware GPU; software SwiftShader headless runs slower, watch for extreme outliers).
+- **Visually inspect EVERY generated PNG screenshot** (`scene-XX-*.png` and `trans-XX-*.png`) using `read_file`:
+  - Verify text never clips off the `1920×1080` safe frame (`x ∈ [110, 1810]`, `y ∈ [100, 960]`) and remains legible in 3D perspective.
+  - Verify high contrast between foreground text and shader backdrop.
+  - Verify CJK + English line breaks look balanced without awkward orphan lines.
+  - Fix any layout, contrast, or transition defects and re-run `verify` until spotless.
 
-4. **Mandatory Headless Visual Verification Loop**
-   ```bash
-   node cli/superslide.js verify decks/<deck-name>
-   ```
-   - Read `decks/<deck-name>/.superslide-verify/verify-report.json`.
-   - Ensure `passed === true` (zero JS exceptions and zero WebGL/GLSL shader compile errors).
-   - Check per-scene `perfMs` (target `< 16ms` on hardware GPU; software SwiftShader headless runs slower, watch for extreme outliers).
-   - **Visually inspect EVERY generated PNG screenshot** (`scene-XX-*.png` and `trans-XX-*.png`) using `read_file`:
-     - Verify text never clips off the `1920×1080` safe frame (`x ∈ [110, 1810]`, `y ∈ [100, 960]`).
-     - Verify high contrast between foreground text and shader backdrop.
-     - Verify CJK + English line breaks look balanced without awkward orphan lines.
-     - Fix any layout, contrast, or transition defects and re-run `verify` until spotless.
-
-5. **Build the final single-file offline HTML (and optional MP4 video)**
-   ```bash
-   node cli/superslide.js build decks/<deck-name> --thumbs
-   # Optional: deterministic 1080p MP4 with procedural soundtrack (requires ffmpeg)
-   node cli/superslide.js export decks/<deck-name>
-   ```
-   Deliver `dist/<deck-name>.html` (and `dist/<deck-name>.mp4` if exported).
+### Phase 4 · Build & Optional Video Export
+```bash
+node cli/superslide.js build decks/<deck-name> --thumbs
+# Optional deterministic MP4 + procedural stereo audio export:
+node cli/superslide.js export decks/<deck-name> --out dist/<deck-name>.mp4 --width 1920 --height 1080 --fps 30
+```
+Deliver `dist/<deck-name>.html` (and `dist/<deck-name>.mp4` if requested).
 
 ---
 
@@ -60,10 +69,29 @@ import { s2 } from "./scenes/s2.js";
 
 mountDeck({
   scenes: [s1, s2],
-  makeAudio: () => createSynthAudio(), // omit for silent deck
-  hud: true,                           // set false to hide bottom-right page counter
+  makeAudio: () =>
+    createSynthAudio({
+      score: SCORE,       // optional continuous or per-scene score
+      masterGain: 0.72,
+      musicGain: 0.34,
+      ducking: true,      // sidechain-duck music on impact / sub / whoosh
+      uiHighpassHz: 240,  // keep UI clicks/selects out of music low-end
+      maxPeak: 0.86,      // WAV export headroom cap
+    }),
+  hud: true,              // set false to hide bottom-right page counter
 });
 ```
+
+### Physics Motion & Camera Primitives (`import { ... } from "superslide"` or `"superslide/motion"`)
+All functions are pure functions of time `t`:
+- `spring(tau, zeta = 0.65, omega = 18)` — analytical second-order step response (underdamped `< 1`, critical `= 1`, overdamped `> 1`)
+- `springVel(tau, zeta = 0.65, omega = 18)` — exact time derivative for squash & stretch or velocity accents
+- `springSettle(zeta = 0.65, omega = 18, eps = 0.01, maxSec = 20)` — seconds until within `eps` of rest
+- `ring(tau, decay = 8, omega = 24)` — damped sinusoidal micro-ringing
+- `chase(t, keys, { zeta = 0.65, omega = 20, delay = 0 } = {})` — closed-form spring superposition across scalar or numeric-array keyframes (`[[t, v], ...]` or `[{ t, v }, ...]`)
+- `cameraShake(t, t0, { ampX = 14, ampY = 10, ampRot = 0.008, decay = 9, freq = 26, seed = 1 } = {})` → `{ x, y, rot }`
+- `handFloat(t, { ampX = 6, ampY = 4, ampRot = 0.0025, speed = 1, weight = 1, seed = 0 } = {})` → `{ x, y, rot }` (exact zeros when `weight <= 0`)
+- `cameraTrack(t, keys, { defaultEase = ease.io3 } = {})` — keyframed `{ t, x, y, z?, zoom?, rot?, ease?, lead? }` → `{ x, y, z, zoom, rot }`
 
 ### Layer 2 Recipes (`import { ... } from "superslide/recipes"`)
 - `THEMES`: `"editorialDark" | "swissLight" | "cinemaWarm" | "blueprint"`
@@ -94,10 +122,12 @@ mountDeck({
 
 #### Primitives & Audio
 - `new ctx.Rect({ x, y, w, h, color, tex, order })`
-- `new ctx.SelectBox({ color, handle, line, knob, glow, fill })` → `.around(tb, pad).appear(t)` or `.set(x, y, w, h, rot)`
+- `new ctx.SelectBox({ color, handle, line, knob, glow, fill })`
+  - `.around(tb, pad).appear(t)` or `.set(x, y, w, h, rot)`
+  - `.chase(t, keyframes, { pad, zeta, omega, delay, glowBase, glowPulse, pulseDecay })` — spring-tracks across `TextBlock` or `{ x, y, w, h }` targets with arrival glow pulse
 - `ctx.rectOf(vec3Array, cam, ctx.view)` → `{ x, y, w, h }` in 2D virtual coords
 - `ctx.createCanvasTexture(w, h)` → `{ canvas, ctx, tex }` for procedural 2D charts/diagrams
-- `ctx.sfx("click" | "select" | "type" | "page" | "whoosh" | "chime" | "sub" | "impact", { gain, pitch, pan })`
+- `ctx.sfx("click" | "select" | "type" | "page" | "whoosh" | "chime" | "sub" | "impact", { gain, pitch, pan, duck, highpass })`
 
 #### Spatial Transition Hooks
 - **For `portal-in`**: implement `portal: { in(s) { return { c: [tl, tr, br, bl], a, shade }; } }` where corners are clip-space `[nx, ny]` in `[-1, 1]`.

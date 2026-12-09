@@ -394,7 +394,7 @@ export function createVoices(ac, dry, wet) {
   };
 }
 
-/** Music bus: dry -> glue compressor -> out, plus a long procedural hall. */
+/** Music bus: dry -> glue compressor -> sidechain duck -> out, plus a long procedural hall. */
 export function createMusicBus(ac, out, gain = 0.5) {
   const bus = ac.createGain();
   bus.gain.value = gain;
@@ -404,8 +404,11 @@ export function createMusicBus(ac, out, gain = 0.5) {
   comp.ratio.value = 3;
   comp.attack.value = 0.01;
   comp.release.value = 0.25;
+  const duck = ac.createGain();
+  duck.gain.value = 1;
   bus.connect(comp);
-  comp.connect(out);
+  comp.connect(duck);
+  duck.connect(out);
   const conv = ac.createConvolver();
   const ir = makeReverbIR(2.8, { sr: ac.sampleRate, damp: 2.2, seed: 11 });
   const buf = ac.createBuffer(ir.ch.length, ir.ch[0].length, ir.sr);
@@ -415,7 +418,7 @@ export function createMusicBus(ac, out, gain = 0.5) {
   wet.gain.value = 0.62 * gain;
   wet.connect(conv);
   conv.connect(comp);
-  return { bus, wet };
+  return { bus, wet, duck };
 }
 
 export function resolveCue(score, sceneId) {

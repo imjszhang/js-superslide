@@ -20,6 +20,7 @@
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./motion": "./src/motion.js",
     "./transitions": "./src/transitions/index.js",
     "./audio": "./src/audio/index.js",
     "./recipes": "./src/recipes/index.js",

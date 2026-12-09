@@ -5,10 +5,76 @@
  * - renderAudioMix(...): offline OfflineAudioContext render for MP4 export
  */
 
-import { clamp } from "../math.js";
+import { clamp, lerp } from "../math.js";
 import { makeReverbIR } from "./dsp.js";
 import { DEFAULT_SOUND_PACK } from "./pack.js";
 import { createMusicBus, createMusicPlayer, renderScoreInto } from "./music.js";
+
+export const DEFAULT_DUCK_PROFILES = {
+  impact: { depth: 0.48, attack: 0.012, hold: 0.05, release: 0.28 },
+  sub: { depth: 0.50, attack: 0.015, hold: 0.08, release: 0.34 },
+  whoosh: { depth: 0.62, attack: 0.03, hold: 0.06, release: 0.26 },
+};
+
+export const UI_HIGHPASS_SFX = new Set(["click", "select", "type", "page", "chime"]);
+
+function evalDuckEnvelope(state, t) {
+  const env = state?.env;
+  if (!env || t >= env.tEnd) return 1;
+  if (t <= env.tStart) return env.valStart;
+  if (t < env.tDip) {
+    return lerp(env.valStart, env.depth, (t - env.tStart) / Math.max(1e-6, env.tDip - env.tStart));
+  }
+  if (t <= env.tHoldEnd) return env.depth;
+  return lerp(env.depth, 1, (t - env.tHoldEnd) / Math.max(1e-6, env.tEnd - env.tHoldEnd));
+}
+
+/**
+ * Schedule click-free sidechain ducking on a music bus GainNode's AudioParam.
+ * Tracks the active envelope in `state` so overlapping ducks smoothly continue
+ * from the current gain instead of jumping back to 1.0.
+ */
+export function scheduleDuck(gainParam, atTime, opts = {}, state = null) {
+  if (!gainParam) return;
+  const depth = clamp(opts.depth ?? 0.52, 0.1, 1);
+  const attack = Math.max(0.005, opts.attack ?? 0.015);
+  const hold = Math.max(0, opts.hold ?? 0.04);
+  const release = Math.max(0.04, opts.release ?? 0.26);
+
+  const tDip = atTime + attack;
+  const tHoldEnd = tDip + hold;
+  const tEnd = tHoldEnd + release;
+  const valStart = state ? evalDuckEnvelope(state, atTime) : 1;
+
+  if (typeof gainParam.cancelScheduledValues === "function") {
+    gainParam.cancelScheduledValues(atTime);
+  }
+  gainParam.setValueAtTime(valStart, atTime);
+  gainParam.linearRampToValueAtTime(depth, tDip);
+  if (hold > 0) gainParam.setValueAtTime(depth, tHoldEnd);
+  gainParam.linearRampToValueAtTime(1, tEnd);
+
+  if (state) {
+    state.duckEnd = tEnd;
+    state.env = { tStart: atTime, valStart, tDip, depth, tHoldEnd, tEnd };
+  }
+}
+
+function resolveDuckProfile(name, opts) {
+  if (opts?.duck === false) return null;
+  if (opts?.duck && typeof opts.duck === "object") return opts.duck;
+  return DEFAULT_DUCK_PROFILES[name] || null;
+}
+
+function createUiHighpass(ac, dest, hz) {
+  if (!hz || hz <= 0 || typeof ac.createBiquadFilter !== "function") return null;
+  const hp = ac.createBiquadFilter();
+  hp.type = "highpass";
+  hp.frequency.value = hz;
+  hp.Q.value = 0.707;
+  hp.connect(dest);
+  return hp;
+}
 
 export function createNoopAudio() {
   return {
@@ -18,6 +84,9 @@ export function createNoopAudio() {
     pack: DEFAULT_SOUND_PACK,
     masterGain: 0.65,
     musicGain: 0.24,
+    ducking: true,
+    uiHighpassHz: 240,
+    maxPeak: 0.86,
     _onHit: null,
     unlock() {},
     mute() {},
@@ -33,16 +102,21 @@ export function createSynthAudio({
   score = null,
   masterGain = 0.75,
   musicGain = 0.42,
+  ducking = true,
+  uiHighpassHz = 240,
+  maxPeak = 0.86,
 } = {}) {
   const mergedPack = { ...DEFAULT_SOUND_PACK, ...pack };
   let ctx = null;
   let master = null;
   let dryBus = null;
+  let uiDryBus = null;
   let hallSend = null;
   let musicBus = null;
   let muted = false;
   const cache = new Map();
   const lastHit = new Map();
+  const duckState = { duckEnd: -1, env: null };
   let lastSceneId = "";
 
   function ensureContext() {
@@ -82,6 +156,7 @@ export function createSynthAudio({
 
     if (score) {
       musicBus = createMusicBus(ctx, master, musicGain);
+      uiDryBus = createUiHighpass(ctx, dryBus, uiHighpassHz);
     }
     return ctx;
   }
@@ -108,6 +183,9 @@ export function createSynthAudio({
     pack: mergedPack,
     masterGain,
     musicGain,
+    ducking,
+    uiHighpassHz,
+    maxPeak,
     _onHit: null,
 
     unlock() {
@@ -152,12 +230,15 @@ export function createSynthAudio({
       const gainNode = c.createGain();
       gainNode.gain.value = clamp(opts.gain ?? 1, 0, 1.5);
 
+      const useUiHighpass = Boolean(uiDryBus && (opts.highpass ?? UI_HIGHPASS_SFX.has(name)));
+      const targetDry = useUiHighpass ? uiDryBus : dryBus;
+
       src.connect(gainNode);
       if (typeof c.createStereoPanner === "function" && opts.pan) {
         const panner = c.createStereoPanner();
         panner.pan.value = clamp(opts.pan, -1, 1);
         gainNode.connect(panner);
-        panner.connect(dryBus);
+        panner.connect(targetDry);
         if (hallSend && (entry.hall || entry.room)) {
           const s = c.createGain();
           s.gain.value = entry.hall || entry.room * 0.5;
@@ -165,12 +246,19 @@ export function createSynthAudio({
           s.connect(hallSend);
         }
       } else {
-        gainNode.connect(dryBus);
+        gainNode.connect(targetDry);
         if (hallSend && (entry.hall || entry.room)) {
           const s = c.createGain();
           s.gain.value = entry.hall || entry.room * 0.5;
           gainNode.connect(s);
           s.connect(hallSend);
+        }
+      }
+
+      if (ducking && musicBus?.duck) {
+        const duckProfile = resolveDuckProfile(name, opts);
+        if (duckProfile) {
+          scheduleDuck(musicBus.duck.gain, now, duckProfile, duckState);
         }
       }
       src.start(now);
@@ -222,6 +310,9 @@ export async function renderAudioMix({
   masterGain = 0.65,
   musicGain = 0.24,
   sr = 48000,
+  ducking = true,
+  uiHighpassHz = 240,
+  maxPeak = 0.86,
 } = {}) {
   const totalSec = Math.max(0.5, duration);
   const length = Math.ceil(totalSec * sr);
@@ -240,6 +331,7 @@ export async function renderAudioMix({
 
   const dryBus = ac.createGain();
   dryBus.connect(master);
+  const uiDryBus = score ? createUiHighpass(ac, dryBus, uiHighpassHz) : null;
 
   let hallSend = null;
   try {
@@ -256,14 +348,16 @@ export async function renderAudioMix({
     hallSend = null;
   }
 
+  let musicBus = null;
   if (score && timeline.length) {
-    const musicBus = createMusicBus(ac, master, musicGain);
+    musicBus = createMusicBus(ac, master, musicGain);
     renderScoreInto(ac, musicBus, score, timeline, totalSec);
   }
 
   const mergedPack = { ...DEFAULT_SOUND_PACK, ...pack };
   const bufCache = new Map();
   const lastHitByName = new Map();
+  const duckState = { duckEnd: -1, env: null };
   const getBuf = (name, variant) => {
     const k = `${name}:${variant}`;
     if (bufCache.has(k)) return bufCache.get(k);
@@ -277,8 +371,9 @@ export async function renderAudioMix({
     return entry;
   };
 
-  for (let i = 0; i < sfxEvents.length; i++) {
-    const { t, name, opts = {} } = sfxEvents[i];
+  const sortedEvents = [...sfxEvents].sort((a, b) => a.t - b.t);
+  for (let i = 0; i < sortedEvents.length; i++) {
+    const { t, name, opts = {} } = sortedEvents[i];
     if (t < 0 || t >= totalSec) continue;
     const prev = lastHitByName.get(name) ?? -1;
     if (t - prev < (opts.gap ?? 0.025)) continue;
@@ -305,12 +400,20 @@ export async function renderAudioMix({
       g.connect(p);
       tail = p;
     }
-    tail.connect(dryBus);
+    const useUiHighpass = Boolean(uiDryBus && (opts.highpass ?? UI_HIGHPASS_SFX.has(name)));
+    tail.connect(useUiHighpass ? uiDryBus : dryBus);
     if (hallSend && (entry.hall || entry.room)) {
       const s = ac.createGain();
       s.gain.value = entry.hall || entry.room * 0.5;
       tail.connect(s);
       s.connect(hallSend);
+    }
+
+    if (ducking && musicBus?.duck) {
+      const duckProfile = resolveDuckProfile(name, opts);
+      if (duckProfile) {
+        scheduleDuck(musicBus.duck.gain, t, duckProfile, duckState);
+      }
     }
     src.start(t);
   }
@@ -318,10 +421,10 @@ export async function renderAudioMix({
   const rendered = await ac.startRendering();
   const L = rendered.getChannelData(0);
   const R = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : L;
-  return encodeWavStereo16(L, R, sr);
+  return encodeWavStereo16(L, R, sr, maxPeak);
 }
 
-function encodeWavStereo16(left, right, sr) {
+function encodeWavStereo16(left, right, sr, maxPeak = 0.86) {
   const n = left.length;
   const dataBytes = n * 4;
   const buf = new ArrayBuffer(44 + dataBytes);
@@ -342,18 +445,21 @@ function encodeWavStereo16(left, right, sr) {
   v.setUint16(34, 16, true);
   writeStr(36, "data");
   v.setUint32(40, dataBytes, true);
+  const peakLimit = clamp(maxPeak, 0.1, 0.99);
   let peak = 0;
   for (let i = 0; i < n; i++) {
-    const a = Math.abs(left[i]);
-    const b = Math.abs(right[i]);
+    const a = Number.isFinite(left[i]) ? Math.abs(left[i]) : 0;
+    const b = Number.isFinite(right[i]) ? Math.abs(right[i]) : 0;
     if (a > peak) peak = a;
     if (b > peak) peak = b;
   }
-  const scale = peak > 0.86 ? 0.86 / peak : 1;
+  const scale = peak > peakLimit ? peakLimit / peak : 1;
   let off = 44;
   for (let i = 0; i < n; i++) {
-    const ls = Math.max(-1, Math.min(1, left[i] * scale));
-    const rs = Math.max(-1, Math.min(1, right[i] * scale));
+    const lRaw = Number.isFinite(left[i]) ? left[i] : 0;
+    const rRaw = Number.isFinite(right[i]) ? right[i] : 0;
+    const ls = Math.max(-1, Math.min(1, lRaw * scale));
+    const rs = Math.max(-1, Math.min(1, rRaw * scale));
     v.setInt16(off, ls < 0 ? ls * 0x8000 : ls * 0x7fff, true);
     v.setInt16(off + 2, rs < 0 ? rs * 0x8000 : rs * 0x7fff, true);
     off += 4;

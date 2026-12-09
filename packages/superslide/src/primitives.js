@@ -9,6 +9,7 @@
 
 import * as THREE from "three";
 import { clamp, ease, hexToRgb } from "./math.js";
+import { chase } from "./motion.js";
 
 export const SELECT_COLOR = "#2b5cff";
 
@@ -190,7 +191,7 @@ export class SelectBox {
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.mat);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 100;
-    this.base = { handle, line };
+    this.base = { handle, line, glow };
     this.set(0, 0, 10, 10);
     this.alpha(0);
   }
@@ -254,6 +255,64 @@ export class SelectBox {
       b.w + pad * 2,
       b.h + pad * 1.2
     );
+  }
+
+  _resolveTargetRect(target, padOverride, rotOverride) {
+    if (target && target.box && typeof target.x === "number") {
+      const p = padOverride ?? 18;
+      const b = target.box;
+      return [
+        target.x + b.x - p,
+        target.y + b.y - p * 0.6,
+        b.w + p * 2,
+        b.h + p * 1.2,
+        rotOverride ?? 0,
+      ];
+    }
+    const p = padOverride ?? 0;
+    const x = target?.x ?? 0;
+    const y = target?.y ?? 0;
+    const w = target?.w ?? 10;
+    const h = target?.h ?? 10;
+    return [x - p, y - p, w + p * 2, h + p * 2, rotOverride ?? target?.rot ?? 0];
+  }
+
+  /**
+   * Spring-driven continuous tracking across target TextBlocks or `{ x, y, w, h }` rects.
+   * `keyframes`: `[{ t, target, pad?, rot? }, ...]`
+   */
+  chase(
+    t,
+    keyframes,
+    {
+      pad = undefined,
+      zeta = 0.62,
+      omega = 20,
+      delay = 0,
+      glowBase = null,
+      glowPulse = 0.45,
+      pulseDecay = 7,
+    } = {}
+  ) {
+    if (!keyframes || keyframes.length === 0) return this;
+    const sorted = [...keyframes].sort((a, b) => a.t - b.t);
+    const keys = sorted.map((kf) => [
+      kf.t,
+      this._resolveTargetRect(kf.target, kf.pad ?? pad, kf.rot),
+    ]);
+    const [x, y, w, h, rot] = chase(t, keys, { zeta, omega, delay });
+    this.set(x, y, Math.max(2, w), Math.max(2, h), rot);
+
+    let pulse = 0;
+    if (glowPulse > 0) {
+      for (let i = 1; i < sorted.length; i++) {
+        const dt = t - (sorted[i].t + delay);
+        if (dt >= 0) pulse += glowPulse * Math.exp(-pulseDecay * dt);
+      }
+      pulse = Math.min(glowPulse * 1.5, pulse);
+    }
+    this.glow((glowBase ?? this.base.glow) + pulse);
+    return this;
   }
 
   dispose() {
