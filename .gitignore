@@ -4,6 +4,7 @@ inbox/
 decks/*
 !decks/showcase/
 !decks/motion-demo/
+!decks/launch-film/
 .superslide-cache/
 .superslide-verify/
 .DS_Store

@@ -13,8 +13,8 @@ Read [references/craft.md](references/craft.md) for rhythm, continuity/carry, te
 ### Phase 0 · Concept Proposal (Before Coding)
 For any new deck, propose **2–3 distinct visual concepts** instead of jumping straight into default recipe cards:
 - **Core visual metaphor**: what spatial world or physical surface holds the presentation?
-- **Theme / Look**: pick from `THEMES` (`editorialDark`, `swissLight`, `cinemaWarm`, `blueprint`) or define a cohesive deck palette & lighting mood.
-- **Carry thread**: what survives across scene boundaries (`portal-in`/`portal-out` target quads, `fold` landing `anchor`, `SelectBox.chase` visual lock-on, or a persistent spatial motif)?
+- **Theme / Look**: pick from `THEMES` (`editorialDark`, `swissLight`, `cinemaWarm`, `blueprint`, `paper`, `ember`, `dusk`), derive one from a product screenshot (`node cli/superslide.js theme-from-image shot.png`), or define a cohesive deck palette & lighting mood.
+- **Carry thread**: what survives across scene boundaries (`morph-rect` / `zoom-through` / `iris` via `scene.carry(s)`, `portal-in`/`portal-out` target quads, `fold` landing `anchor`, `SelectBox.chase` visual lock-on, or a persistent spatial motif)?
 
 Wait for concept selection when working interactively, or pick the strongest concept when asked to execute end-to-end.
 
@@ -52,12 +52,14 @@ node cli/superslide.js verify decks/<deck-name> --strict
 ### Phase 4 · Build & Optional Video Export
 ```bash
 node cli/superslide.js build decks/<deck-name> --thumbs
-# Optional deterministic MP4 + linear-light 180° shutter motion blur + audio Oracle check:
-node cli/superslide.js export decks/<deck-name> --out dist/<deck-name>.mp4 --width 1920 --height 1080 --fps 30 --gpu --shutter 180 --samples 6 --verify
+# Optional deterministic MP4 + linear-light 180° shutter motion blur + parallel workers + audio Oracle check:
+node cli/superslide.js export decks/<deck-name> --out dist/<deck-name>.mp4 --width 1920 --height 1080 --fps 30 --gpu --shutter 180 --samples 6 --frame-format jpeg --workers 4 --verify
+# Extract a WCAG-checked theme directly from a screenshot or key art:
+node cli/superslide.js theme-from-image shot.png --out decks/<deck-name>/theme.js
 # Or inspect any existing exported MP4:
 node cli/superslide.js verify-video dist/<deck-name>.mp4
 ```
-Use `--shutter 0` to disable motion blur or `--no-adaptive` to disable single-sample still-hold optimization. Deliver `dist/<deck-name>.html` (and `dist/<deck-name>.mp4` if requested).
+Use `--frame-format png` for lossless intermediate frames, `--shutter 0` to disable motion blur, or `--no-adaptive` to disable single-sample still-hold optimization. Deliver `dist/<deck-name>.html` (and `dist/<deck-name>.mp4` if requested).
 
 ---
 
@@ -96,7 +98,7 @@ All functions are pure functions of time `t`:
 - `cameraTrack(t, keys, { defaultEase = ease.io3 } = {})` — keyframed `{ t, x, y, z?, zoom?, rot?, ease?, lead? }` → `{ x, y, z, zoom, rot }`
 
 ### Layer 2 Recipes (`import { ... } from "superslide/recipes"`)
-- `THEMES`: `"editorialDark" | "swissLight" | "cinemaWarm" | "blueprint"`
+- `THEMES`: `"editorialDark" | "swissLight" | "cinemaWarm" | "blueprint" | "paper" | "ember" | "dusk"`
 - `createTitleScene({ id, title, kicker, headline, subtitle, theme, backdrop, enterWith, selectHeadline, notes })`
   - `backdrop`: `"aurora" | "radial" | "gradient" | "grid"`
 - `createStatementScene({ id, title, statements: [{ kicker, text, sub, style, by, dur, note }], theme, backdrop, enterWith })`
@@ -132,6 +134,7 @@ All functions are pure functions of time `t`:
 - `ctx.sfx("click" | "select" | "type" | "page" | "whoosh" | "chime" | "sub" | "impact", { gain, pitch, pan, duck, highpass })`
 
 #### Spatial Transition Hooks
+- **For `morph-rect` / `zoom-through` / `iris`**: implement `carry(s, side)` or `carry: { out(s), in(s) }` returning a `{ x, y, w, h, radius?, color? }` virtual rect, `{ cx, cy, r?, color? }` anchor, `TextBlock`, `Rect`, or `{ target, pad?, radius?, color? }` (helper: `carryFromText(tb, pad, extra)`). All 4 Layer 2 recipes provide default `carry()` hooks automatically.
 - **For `portal-in`**: implement `portal: { in(s) { return { c: [tl, tr, br, bl], a, shade }; } }` where corners are clip-space `[nx, ny]` in `[-1, 1]`.
 - **For `fold`**: implement `anchor(s) { return { x, y, size, angle }; }` in `1920×1080` virtual coords.
 - **For interactive drag**: implement `pointer(type, px, py, s)` and return `true` on `"down"` when capturing pointer input.

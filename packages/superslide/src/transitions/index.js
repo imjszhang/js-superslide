@@ -11,6 +11,14 @@ import { slam } from "./slam.js";
 import { daybreak } from "./daybreak.js";
 import { line } from "./line.js";
 import { tear } from "./tear.js";
+import {
+  morphRect,
+  zoomThrough,
+  iris,
+  resolveCarryRect,
+  carryFromText,
+  maxCornerDistance,
+} from "./carry.js";
 
 export {
   fade,
@@ -23,6 +31,12 @@ export {
   daybreak,
   line,
   tear,
+  morphRect,
+  zoomThrough,
+  iris,
+  resolveCarryRect,
+  carryFromText,
+  maxCornerDistance,
 };
 
 export * from "./helpers.js";
@@ -38,4 +52,7 @@ export const BUILTIN_TRANSITIONS = {
   daybreak,
   line,
   tear,
+  "morph-rect": morphRect,
+  "zoom-through": zoomThrough,
+  iris,
 };

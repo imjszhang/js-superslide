@@ -96,6 +96,9 @@ export function createTitleScene({
       if (box) ov.add(box);
 
       return {
+        carry() {
+          return { target: headTb, pad: 28, radius: 16, color: th.accent };
+        },
         enter() {
           cues.reset();
         },
@@ -202,6 +205,11 @@ export function createStatementScene({
       });
 
       return {
+        carry(s) {
+          if (!items.length) return null;
+          const idx = Math.min(items.length - 1, Math.max(0, s?.beat ?? 0));
+          return { target: items[idx].main, pad: 26, radius: 16, color: th.accent };
+        },
         update(s) {
           items.forEach((it, idx) => {
             const pIn = s.p[idx];
@@ -387,6 +395,17 @@ export function createSplitScene({
           }
           return false;
         },
+        carry() {
+          const x = ctx.view.x0 + split * ctx.view.w;
+          return {
+            x,
+            y: ctx.view.y0,
+            w: Math.max(8, ctx.view.x1 - x),
+            h: ctx.view.h,
+            radius: 0,
+            color: thR.accent,
+          };
+        },
         update(s) {
           if (!userMoved) {
             const p1 = ease.io3(s.p[1]);
@@ -562,7 +581,15 @@ export function createGalleryScene({
         new THREE.Vector3(-cardW / 2, -cardH / 2, 0),
       ];
 
+      let lastFocusRect = null;
+
       return {
+        carry() {
+          if (lastFocusRect) {
+            return { ...lastFocusRect, radius: 14, color: th.accent };
+          }
+          return { target: head, pad: 24, radius: 14, color: th.accent };
+        },
         resize() {
           cam.aspect = ctx.gfx.aspect;
           cam.updateProjectionMatrix();
@@ -619,6 +646,7 @@ export function createGalleryScene({
           if (focusCard) {
             const pts = cardCorners.map((pt) => pt.clone().applyMatrix4(focusCard.mesh.matrixWorld));
             const r = ctx.rectOf(pts, cam, ctx.view);
+            lastFocusRect = { x: r.x, y: r.y, w: r.w, h: r.h };
             box.set(r.x - 10, r.y - 10, r.w + 20, r.h + 20).appear(s.p[1]);
           }
         },

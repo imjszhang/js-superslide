@@ -832,7 +832,7 @@ export async function createDeck({
         }, frames);
       },
 
-      async prepareExport({ startScene = 0, startBeat = 0 } = {}) {
+      async prepareExport({ startScene = 0, startBeat = 0, recordAudio = true, drawFirst = true } = {}) {
         paused = true;
         autoPlay = true;
         trans = null;
@@ -862,12 +862,14 @@ export async function createDeck({
           timeline: [{ t: 0, scene: scenes[cur].id, beat: startBeat }],
           sfx: [],
         };
-        audio.quiet = false;
-        audio._onHit = (name, opts) => {
-          if (exportRec) exportRec.sfx.push({ t: exportRec.t, name, opts: opts || {} });
-        };
+        audio.quiet = !recordAudio;
+        audio._onHit = recordAudio
+          ? (name, opts) => {
+              if (exportRec) exportRec.sfx.push({ t: exportRec.t, name, opts: opts || {} });
+            }
+          : null;
         slots[cur].step(1e-4);
-        draw();
+        if (drawFirst) draw();
         return { scenes: slots.length, startScene: scenes[cur].id };
       },
 
@@ -884,7 +886,7 @@ export async function createDeck({
         return gfx.rendererInfo();
       },
 
-      stepExport(dt = 1 / 30, { shutter = 0, samples = 1, adaptive = true } = {}) {
+      stepExport(dt = 1 / 30, { shutter = 0, samples = 1, adaptive = true, render = true } = {}) {
         if (!exportRec) throw new Error("Call prepareExport() before stepExport()");
         if (exportRec.done) {
           return {
@@ -964,8 +966,17 @@ export async function createDeck({
         let samplesUsed = 0;
         if (plan.samples === 1) {
           advanceExport(dt);
-          draw();
-          samplesUsed = 1;
+          if (render) {
+            draw();
+            samplesUsed = 1;
+          }
+        } else if (!render) {
+          for (let i = 0; i < plan.subSteps.length; i++) {
+            advanceExport(plan.subSteps[i]);
+          }
+          if (plan.gap > 1e-9 && !exportRec.done) {
+            advanceExport(plan.gap);
+          }
         } else {
           gfx.shutterBegin();
           for (let i = 0; i < plan.subSteps.length; i++) {

@@ -18,6 +18,7 @@ import { startDevServer } from "./dev-server.js";
 import { runCapture, runVerify } from "./headless.js";
 import { runExport } from "./export.js";
 import { runVerifyVideo, formatVideoOracleReport } from "./oracle.js";
+import { runThemeFromImage } from "./theme.js";
 
 const [, , cmd, ...rest] = process.argv;
 
@@ -65,8 +66,9 @@ Usage:
   node cli/superslide.js build <deckDir> [--out dist/deck.html] [--thumbs] [--no-minify] [--gpu]
   node cli/superslide.js capture <deckDir> [--out <deckDir>/assets] [--gpu]
   node cli/superslide.js verify <deckDir> [--out <dir>] [--width 1280] [--height 720] [--gpu] [--strict]
-  node cli/superslide.js export <deckDir> [--out dist/deck.mp4] [--width 1920] [--height 1080] [--fps 30] [--crf 17] [--gpu] [--shutter 180] [--samples 6] [--no-adaptive] [--verify] [--max-peak-db -1.3]
+  node cli/superslide.js export <deckDir> [--out dist/deck.mp4] [--width 1920] [--height 1080] [--fps 30] [--crf 17] [--gpu] [--shutter 180] [--samples 6] [--no-adaptive] [--frame-format png|jpeg] [--jpeg-quality 92] [--workers 1] [--verify] [--max-peak-db -1.3]
   node cli/superslide.js verify-video <video.mp4> [--out report.json] [--max-peak-db -1.3]
+  node cli/superslide.js theme-from-image <image> [--mode auto|dark|light] [--name myTheme] [--out theme.js|theme.json]
   node cli/superslide.js new <deckName>
 `);
 }
@@ -136,6 +138,31 @@ async function main() {
     const name = pos[0];
     if (!name) throw new Error("Usage: superslide new <deckName>");
     scaffoldNewDeck(name);
+    return;
+  }
+
+  if (cmd === "theme-from-image") {
+    const imgPath = pos[0];
+    if (!imgPath) {
+      throw new Error(
+        "Usage: superslide theme-from-image <image> [--mode auto|dark|light] [--name myTheme] [--out theme.js|theme.json]"
+      );
+    }
+    const res = runThemeFromImage(imgPath, {
+      mode: flags.mode || "auto",
+      name: flags.name || null,
+      outPath: flags.out || null,
+    });
+    console.log(`\nExtracted Theme "${res.name}" (${res.mode}, meanLum=${res.meanLuminance})`);
+    console.log(`  Palette:  ${res.palette.join("  ")}`);
+    console.log(
+      `  Contrast: ink=${res.contrast.ink}:1 · muted=${res.contrast.muted}:1 · accent=${res.contrast.accent}:1`
+    );
+    if (res.outPath) {
+      console.log(`  Saved to: ${res.outPath}`);
+    } else {
+      console.log(`\nexport const ${res.name} = ${JSON.stringify(res.theme, null, 2)};`);
+    }
     return;
   }
 
@@ -252,6 +279,9 @@ async function main() {
     const shutterDeg = flags.shutter !== undefined ? Number(flags.shutter) : 180;
     const samples = flags.samples !== undefined ? Number(flags.samples) : 6;
     const maxPeakDb = flags["max-peak-db"] !== undefined ? Number(flags["max-peak-db"]) : -1.3;
+    const frameFormat = flags["frame-format"] || "png";
+    const jpegQuality = flags["jpeg-quality"] !== undefined ? Number(flags["jpeg-quality"]) : 92;
+    const workers = flags.workers !== undefined ? Number(flags.workers) : 1;
     const res = await runExport(deckDir, {
       outPath: flags.out,
       width: Number(flags.width || 1920),
@@ -264,6 +294,9 @@ async function main() {
       shutterDeg,
       samples,
       adaptive: !flags["no-adaptive"],
+      frameFormat,
+      jpegQuality,
+      workers,
       verify: Boolean(flags.verify),
       maxPeakDb,
     });
@@ -272,7 +305,7 @@ async function main() {
       `\nExported MP4: ${res.outPath} (${mb} MB, ${res.frames} frames, ${res.duration.toFixed(2)}s @ ${res.fps}fps in ${res.elapsedSec}s)`
     );
     console.log(
-      `  Shutter: ${res.shutterDeg}° · ${res.samples}x (blurred=${res.sampledFrames}, fastStill=${res.fastStillFrames}, subFrames=${res.totalSubSamples})`
+      `  Capture: ${res.frameFormat}${res.frameFormat === "jpeg" ? `(q=${res.jpegQuality})` : ""} · workers=${res.workers} · Shutter: ${res.shutterDeg}° · ${res.samples}x (blurred=${res.sampledFrames}, fastStill=${res.fastStillFrames}, subFrames=${res.totalSubSamples})`
     );
     console.log(
       `  Audio: ${res.audio.hasScore ? "procedural score + " : ""}${res.audio.sfxCount} SFX (${(res.audio.bytes / 1024).toFixed(0)} KB WAV)`
