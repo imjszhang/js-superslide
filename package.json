@@ -1,0 +1,44 @@
+{
+  "name": "js-superslide",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "imjszhang",
+  "description": "GPU-driven WebGL2/Three.js presentation engine & single-file HTML builder designed for AI agents",
+  "keywords": [
+    "webgl2",
+    "threejs",
+    "presentation",
+    "slides",
+    "gpu",
+    "single-file-html",
+    "ai-agent"
+  ],
+  "homepage": "https://github.com/imjszhang/js-superslide#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imjszhang/js-superslide.git"
+  },
+  "bugs": {
+    "url": "https://github.com/imjszhang/js-superslide/issues"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "node cli/superslide.js dev decks/showcase",
+    "build": "node cli/superslide.js build decks/showcase",
+    "verify": "node cli/superslide.js verify decks/showcase",
+    "capture": "node cli/superslide.js capture decks/showcase",
+    "export": "node cli/superslide.js export decks/showcase",
+    "new": "node cli/superslide.js new"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}

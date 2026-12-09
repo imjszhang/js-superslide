@@ -1,0 +1,9 @@
+node_modules/
+dist/
+inbox/
+decks/*
+!decks/showcase/
+.superslide-cache/
+.superslide-verify/
+.DS_Store
+*.log

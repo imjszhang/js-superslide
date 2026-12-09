@@ -1,0 +1,1028 @@
+/**
+ * Core SuperSlide Deck runtime (createDeck):
+ * - Scene / Beat state machine with reverse playback, delay, hold, auto-advance
+ * - Managed GPU FBO parking + background shader pre-warming (warmAll)
+ * - Adaptive resolution scaling (1.0 -> 0.84 -> 0.70 -> 0.58)
+ * - Live snapshot capture (640x360) for gallery/overview reuse
+ * - Configurable bottom-right animated HUD page indicator
+ * - Pointer & touch gesture routing (delegating to scene.pointer() first)
+ * - Deterministic Headless Test API: deck.test.{resize, draw, seek, trans, perf}
+ */
+
+import * as THREE from "three";
+import { clamp, damp, ease } from "./math.js";
+import { createGfx } from "./gfx.js";
+import {
+  createFontRegistry,
+  DEFAULT_FONT_FACES,
+  loadFonts,
+} from "./fonts.js";
+import { createTypography } from "./text.js";
+import { createViewport, Overlay } from "./viewport.js";
+import {
+  Rect,
+  SelectBox,
+  SELECT_COLOR,
+  projectRect,
+  createCanvasTexture,
+  createTextSDF,
+} from "./primitives.js";
+import { createNoopAudio, renderAudioMix } from "./audio/index.js";
+import { fade as defaultFade } from "./transitions/fade.js";
+
+export async function createDeck({
+  canvas,
+  scenes,
+  transitions = {},
+  headless = false,
+  qs = new URLSearchParams(),
+  makeAudio = null,
+  fonts = null,
+  hud = true,
+  baseWidth = 1920,
+  baseHeight = 1080,
+} = {}) {
+  const fontPresets = createFontRegistry(fonts?.presets);
+  const fontFaces = fonts?.faces || DEFAULT_FONT_FACES;
+  await loadFonts({ baseUrl: fonts?.baseUrl || "fonts/", faces: fontFaces });
+
+  const gfx = createGfx(canvas, { headless });
+  const view = createViewport(baseWidth, baseHeight);
+  let ppu = 1;
+  const type = createTypography(gfx, () => ppu, fontPresets);
+  const audio = (makeAudio || createNoopAudio)();
+
+  const mouse = { x: 0, y: 0, tx: 0, ty: 0, px: baseWidth / 2, py: baseHeight / 2, down: false };
+
+  const allTransitions = { fade: defaultFade, ...transitions };
+
+  const ctx = {
+    THREE,
+    gfx,
+    view,
+    type,
+    audio,
+    mouse,
+    Rect,
+    SelectBox,
+    rectOf: projectRect,
+    projectRect,
+    createCanvasTexture,
+    createTextSDF,
+    SELECT: SELECT_COLOR,
+    headless,
+    assets: (typeof window !== "undefined" && window.__ASSETS) || {},
+    overlay: () => new Overlay(gfx, view),
+    text: (str, opts) => type.block(str, opts),
+    sfx: (name, opts) => {
+      if (!audio.quiet) audio.hit(name, opts);
+    },
+    asset: (name) =>
+      (typeof window !== "undefined" && window.__ASSETS && window.__ASSETS[name]) ||
+      "assets/" + name,
+    snapshots: {},
+    deck: null,
+  };
+
+  const rtA = gfx.target({});
+  const rtB = gfx.target({});
+  const rtOut = gfx.target({});
+
+  class SceneSlot {
+    constructor(def, index) {
+      this.def = def;
+      this.i = index;
+      this.inst = null;
+      this.ready = false;
+      const n = def.beats.length;
+      this.s = {
+        t: 0,
+        dt: 0,
+        beat: 0,
+        p: new Array(n).fill(0),
+        _since: new Array(n).fill(0),
+        n,
+        enter: 1,
+        exit: 0,
+        dir: 1,
+        mouse,
+        view,
+        q: 1,
+        at: (idx) => this.s.p[idx] * def.beats[idx].dur,
+        k: (idx, t0, t1, easeFn = ease.io3) =>
+          easeFn(clamp((this.s.p[idx] * def.beats[idx].dur - t0) / Math.max(1e-4, t1 - t0))),
+        since: (idx) => this.s._since[idx],
+      };
+    }
+
+    async init() {
+      if (this.ready) return;
+      if (this._init) return this._init;
+      this._init = (async () => {
+        gfx.owner = this;
+        let inst;
+        try {
+          inst = this.def.create(ctx);
+          const pending = inst.init && inst.init();
+          gfx.owner = null;
+          if (pending) await pending;
+        } finally {
+          gfx.owner = null;
+        }
+        this.inst = inst;
+        this.ready = true;
+      })();
+      return this._init;
+    }
+
+    park(parked) {
+      if (!this.ready || headless || this.parked === parked) return;
+      this.parked = parked;
+      gfx.park(this, parked);
+      if (!parked && this.inst.resize) this.inst.resize();
+    }
+
+    reset(beat = 0, settled = false) {
+      const s = this.s;
+      s.t = 0;
+      s.beat = beat;
+      s.enter = 1;
+      s.exit = 0;
+      for (let i = 0; i < s.n; i++) {
+        s.p[i] = settled && i <= beat ? 1 : 0;
+        s._since[i] = settled && i <= beat ? 30 : 0;
+      }
+    }
+
+    step(dt) {
+      const s = this.s;
+      const beats = this.def.beats;
+      s.dt = dt;
+      s.t += dt;
+      for (let i = 0; i < s.n; i++) {
+        if (i <= s.beat) {
+          const delay = beats[i].delay || 0;
+          s._since[i] += dt;
+          if (s._since[i] >= delay) {
+            s.p[i] = Math.min(1, s.p[i] + (dt / Math.max(1e-4, beats[i].dur)) * (i < s.beat ? 3 : 1));
+          }
+        } else {
+          s._since[i] = 0;
+          s.p[i] = Math.max(0, s.p[i] - (dt / Math.max(1e-4, beats[i].dur)) * 2.4);
+        }
+      }
+      this.inst.update(s);
+    }
+
+    render(out) {
+      this.inst.render(out, this.s);
+    }
+  }
+
+  const slots = scenes.map((def, idx) => new SceneSlot(def, idx));
+  let cur = -1;
+  let trans = null;
+  let black = 0;
+  let blackTarget = 0;
+  let autoPlay = false;
+  let muted = false;
+  let elapsed = 0;
+  let lastRaf = 0;
+  let quality = 1;
+  let paused = false;
+  let queuedAdvance = 0;
+  let exportRec = null;
+  let exportWav = null;
+
+  function startTransitionTo(targetIdx, { with: trName = "fade", reverse = false, beat = 0 } = {}) {
+    const targetSlot = slots[targetIdx];
+    targetSlot.park(false);
+    targetSlot.reset(beat, reverse);
+    if (!reverse && beat) {
+      for (let b = 0; b < beat; b++) {
+        targetSlot.s.p[b] = 1;
+        targetSlot.s._since[b] = 30;
+      }
+    }
+    if (targetSlot.inst.enter) targetSlot.inst.enter(targetSlot.s);
+    const tr = getTransition(trName);
+    if (cur < 0) {
+      cur = targetIdx;
+      emit("move");
+      updateParkingAndPrefetch();
+      return;
+    }
+    try {
+      captureSnapshot(cur);
+    } catch {}
+    trans = {
+      from: cur,
+      to: targetIdx,
+      T: tr,
+      name: trName,
+      p: 0,
+      t: 0,
+      dur: tr.def.dur * (reverse ? 0.55 : 1),
+      speed: 1,
+      reverse,
+      linked: trName !== "fade",
+    };
+    if (tr.inst.start) tr.inst.start();
+    audio.emit("transition", {
+      name: trName,
+      from: scenes[cur].id,
+      to: scenes[targetIdx].id,
+      dur: trans.dur,
+      reverse,
+    });
+    if (exportRec) {
+      exportRec.timeline.push({ t: exportRec.t, scene: scenes[targetIdx].id, beat });
+    }
+    emit("move");
+  }
+
+  const listeners = {};
+  const emit = (ev, payload) => (listeners[ev] || []).forEach((fn) => fn(payload));
+
+  const transSlots = {};
+  for (const name in allTransitions) {
+    transSlots[name] = { def: allTransitions[name], inst: null, parked: false };
+  }
+
+  const getTransition = (name) => {
+    const slot = transSlots[name] || transSlots.fade;
+    if (!slot.inst) {
+      gfx.owner = slot;
+      try {
+        slot.inst = slot.def.create(ctx);
+      } finally {
+        gfx.owner = null;
+      }
+    }
+    if (slot.parked) {
+      gfx.park(slot, false);
+      slot.parked = false;
+    }
+    return slot;
+  };
+
+  const parkUnusedTransitions = () => {
+    if (headless) return;
+    const keep = new Set([cur, cur + 1].map((idx) => scenes[idx] && scenes[idx].enterWith));
+    for (const name in transSlots) {
+      const slot = transSlots[name];
+      if (
+        name !== "fade" &&
+        slot.inst &&
+        !slot.parked &&
+        !keep.has(name) &&
+        !(trans && trans.name === name)
+      ) {
+        gfx.park(slot, true);
+        slot.parked = true;
+      }
+    }
+  };
+
+  // Optional bottom-right HUD page indicator
+  const hudOverlay = new Overlay(gfx, view);
+  const hudLabel = type.block("1", {
+    x: baseWidth - 60,
+    y: baseHeight - 54,
+    size: 22,
+    font: "monoMed",
+    align: "right",
+    valign: "middle",
+    color: "#ffffff",
+  });
+  hudOverlay.add(hudLabel);
+  let lastHudText = "";
+  let hudAnim = 1;
+  let lastHudFont = "";
+  let lastHudColor = "";
+
+  function resolveHud(slot) {
+    const cfg = slot.def.hud || {};
+    const beatDef = slot.def.beats[slot.s.beat] || {};
+    const rawTxt =
+      (slot.inst && slot.inst.page && slot.inst.page(slot.s)) ??
+      beatDef.page ??
+      `${slot.i + 1}`;
+    return {
+      txt: rawTxt === false || rawTxt === null ? "" : String(rawTxt),
+      color: (typeof cfg.color === "function" ? cfg.color(slot.s) : cfg.color) || "#ffffff",
+      font: (typeof cfg.font === "function" ? cfg.font(slot.s) : cfg.font) || "monoMed",
+      alpha: cfg.alpha ?? 0.75,
+    };
+  }
+
+  function renderHud(out) {
+    if (hud === false) return;
+    const active = trans && trans.p > 0.5 ? slots[trans.to] : slots[cur];
+    if (!active || !active.ready || active.def.hud === false) return;
+    const info = resolveHud(active);
+    if (!info.txt) return;
+
+    if (info.font !== lastHudFont || info.color !== lastHudColor) {
+      lastHudFont = info.font;
+      lastHudColor = info.color;
+      hudLabel.style({ font: info.font, color: info.color });
+    }
+    if (info.txt !== lastHudText) {
+      lastHudText = info.txt;
+      hudLabel.set(info.txt || " ");
+      hudAnim = info.font === "arial" ? 1 : 0;
+    }
+    const targetX = view.x1 - 60;
+    const targetY = view.y1 - 54;
+    if (hudLabel.x !== targetX || hudLabel.y !== targetY) {
+      hudLabel.x = targetX;
+      hudLabel.y = targetY;
+    }
+    hudAnim = headless ? 1 : Math.min(1, hudAnim + 0.05);
+    hudLabel.alpha = info.alpha;
+    hudLabel.animate((g, glyph) => {
+      const k = ease.out4(clamp(hudAnim * 1.6 - g.n * 0.06));
+      glyph.dy = (1 - k) * g.size * 1.1;
+      glyph.clip = 1;
+    });
+    hudOverlay.render(out);
+  }
+
+  function captureSnapshot(idx) {
+    const id = scenes[idx].id;
+    let snap = ctx.snapshots[id];
+    if (!snap) {
+      snap = ctx.snapshots[id] = gfx.target({
+        w: 640,
+        h: 360,
+        type: THREE.UnsignedByteType,
+      });
+    }
+    slots[idx].render(rtA);
+    gfx.copy(rtA, snap);
+  }
+
+  function finishTransition() {
+    if (!trans) return;
+    const { from, to } = trans;
+    slots[from].s.exit = 0;
+    slots[to].s.enter = 1;
+    if (slots[from].inst.exit) slots[from].inst.exit(slots[from].s);
+    cur = to;
+    trans = null;
+    emit("move");
+    updateParkingAndPrefetch();
+    if (queuedAdvance) {
+      queuedAdvance = 0;
+      deck.advance();
+    }
+  }
+
+  function updateParkingAndPrefetch() {
+    slots.forEach((slot, idx) => slot.park(Math.abs(idx - cur) > 1));
+    parkUnusedTransitions();
+    const nextDef = scenes[cur + 1];
+    if (nextDef && transSlots[nextDef.enterWith]) getTransition(nextDef.enterWith);
+    if (!headless) {
+      for (const offset of [1, 2]) {
+        const target = slots[cur + offset];
+        if (target && !target._warm) {
+          setTimeout(() => warmSlot(target), 300 * offset);
+        }
+      }
+    }
+  }
+
+  async function warmSlot(slot) {
+    if (slot._warm || paused) return;
+    slot._warm = true;
+    audio.quiet = true;
+    try {
+      await slot.init();
+      slot.park(false);
+      const s = slot.s;
+      for (let b = 0; b < s.n; b++) {
+        for (const mid of [true, false]) {
+          slot.reset(b, true);
+          if (mid) s.p[b] = 0.5;
+          if (b === 0 && mid && slot.inst.enter) slot.inst.enter(s);
+          slot.step(1e-4);
+          slot.render(rtB);
+        }
+      }
+      const tr = getTransition(slot.def.enterWith || "fade");
+      slot.reset(0);
+      s.enter = 0.5;
+      slot.step(1e-4);
+      if (tr.inst.start) tr.inst.start();
+      for (const p of [0.2, 0.5, 0.8]) {
+        tr.inst.render({
+          A: rtB,
+          B: rtB,
+          p,
+          out: rtOut,
+          a: slot,
+          b: slot,
+          sa: s,
+          sb: s,
+          time: 0,
+        });
+      }
+    } catch (err) {
+      console.warn("[superslide] warm", slot.def.id, err?.message || err);
+    }
+    slot.reset(0);
+    audio.quiet = false;
+  }
+
+  function resize() {
+    const cw = canvas.clientWidth || innerWidth;
+    const ch = canvas.clientHeight || innerHeight;
+    let dpr = Math.min(devicePixelRatio || 1, 2);
+    if (qs.get("px")) dpr = +qs.get("px");
+    let pw = cw * dpr;
+    let ph = ch * dpr;
+    const cap = Math.min(1, Math.sqrt((2560 * 1600) / Math.max(1, pw * ph)));
+    pw = Math.round(pw * cap);
+    ph = Math.round(ph * cap);
+    view.resize(pw, ph);
+    ppu = view.ppu = view.scale;
+    gfx.resize(
+      Math.max(2, Math.round(pw * quality)),
+      Math.max(2, Math.round(ph * quality)),
+      pw,
+      ph
+    );
+    gfx.q = quality;
+    type.refresh();
+    for (const slot of slots) {
+      if (slot.ready && slot.inst.resize) slot.inst.resize();
+    }
+  }
+
+  function tick(dt) {
+    elapsed += dt;
+    const md = damp(5, dt);
+    mouse.x += (mouse.tx - mouse.x) * md;
+    mouse.y += (mouse.ty - mouse.y) * md;
+    black += (blackTarget - black) * damp(6, dt);
+
+    if (trans) {
+      trans.t += dt * trans.speed;
+      trans.p = clamp(trans.t / Math.max(1e-4, trans.dur));
+      const fromSlot = slots[trans.from];
+      const toSlot = slots[trans.to];
+      const prog = trans.reverse ? 1 - trans.p : trans.p;
+      const outSlot = trans.reverse ? toSlot : fromSlot;
+      const inSlot = trans.reverse ? fromSlot : toSlot;
+      outSlot.s.exit = trans.linked ? prog : 0;
+      inSlot.s.enter = trans.linked ? prog : 1;
+      fromSlot.s.q = toSlot.s.q = quality;
+      fromSlot.step(dt);
+      toSlot.step(dt);
+      if (trans.p >= 1) finishTransition();
+    } else if (cur >= 0) {
+      const slot = slots[cur];
+      slot.s.q = quality;
+      slot.step(dt);
+      if (autoPlay) {
+        const beatDef = slot.def.beats[slot.s.beat];
+        if (
+          slot.s._since[slot.s.beat] >
+          (beatDef.delay || 0) + beatDef.dur + (beatDef.hold ?? 3)
+        ) {
+          if (cur === slots.length - 1 && slot.s.beat === slot.s.n - 1) {
+            deck.setAuto(false);
+          } else {
+            deck.advance();
+          }
+        }
+      }
+    }
+
+    audio.update(dt, {
+      scene: cur >= 0 ? scenes[trans ? trans.to : cur].id : "",
+      beat: cur >= 0 ? slots[trans ? trans.to : cur].s.beat : 0,
+    });
+  }
+
+  function draw() {
+    if (cur < 0) return;
+    let finalTarget = rtA;
+    if (trans) {
+      const fromSlot = slots[trans.from];
+      const toSlot = slots[trans.to];
+      const rev = trans.reverse;
+      const slotA = rev ? toSlot : fromSlot;
+      const slotB = rev ? fromSlot : toSlot;
+      slotA.render(rtA);
+      slotB.render(rtB);
+      trans.T.inst.render({
+        A: rtA,
+        B: rtB,
+        p: rev ? 1 - trans.p : trans.p,
+        out: rtOut,
+        a: slotA,
+        b: slotB,
+        sa: slotA.s,
+        sb: slotB.s,
+        time: elapsed,
+      });
+      finalTarget = rtOut;
+    } else {
+      slots[cur].render(rtA);
+    }
+    renderHud(finalTarget);
+    gfx.present(finalTarget, elapsed, black);
+  }
+
+  // Adaptive quality monitor
+  let frameEma = 0;
+  let monitorTime = 0;
+  let smoothTime = 0;
+  const LEVELS = [1, 0.84, 0.7, 0.58];
+  const demotions = [0, 0, 0, 0];
+
+  function adaptQuality(ms) {
+    if (headless || document.hidden || ms > 200) return;
+    frameEma = frameEma * 0.94 + ms * 0.06;
+    monitorTime += ms;
+    smoothTime = ms < 18.5 ? smoothTime + ms : Math.max(0, smoothTime - ms * 12);
+    const idx = LEVELS.indexOf(quality);
+    if (frameEma > 21 && monitorTime > 1200) {
+      if (idx < LEVELS.length - 1) {
+        demotions[idx]++;
+        quality = LEVELS[idx + 1];
+        monitorTime = smoothTime = 0;
+        frameEma = 14;
+        resize();
+      }
+    } else if (idx > 0 && smoothTime > 5000 && monitorTime > 6000 && demotions[idx - 1] < 3 && !trans) {
+      quality = LEVELS[idx - 1];
+      monitorTime = smoothTime = 0;
+      resize();
+    }
+  }
+
+  function rafLoop(now) {
+    requestAnimationFrame(rafLoop);
+    if (paused) return;
+    const ms = now - lastRaf;
+    lastRaf = now;
+    adaptQuality(ms);
+    tick(Math.min(0.05, Math.max(0, ms / 1000)));
+    draw();
+  }
+
+  const deck = {
+    ctx,
+    gfx,
+    view,
+    type,
+    audio,
+    R: slots,
+    scenes,
+    get cur() {
+      return cur;
+    },
+    get trans() {
+      return trans;
+    },
+    get auto() {
+      return autoPlay;
+    },
+    get muted() {
+      return muted;
+    },
+    on(ev, fn) {
+      (listeners[ev] = listeners[ev] || []).push(fn);
+      return deck;
+    },
+
+    advance() {
+      queuedAdvance = 0;
+      if (trans) {
+        trans.speed = 3.5;
+        queuedAdvance = 1;
+        return;
+      }
+      const slot = slots[cur];
+      if (slot.s.beat < slot.s.n - 1) {
+        slot.s.beat++;
+        slot.s.dir = 1;
+        audio.emit("beat", { scene: slot.def.id, beat: slot.s.beat });
+        emit("move");
+      } else if (cur < slots.length - 1) {
+        deck.go(cur + 1, { with: scenes[cur + 1].enterWith || "fade" });
+      }
+    },
+
+    back() {
+      if (trans) {
+        trans.speed = 3.5;
+        return;
+      }
+      const slot = slots[cur];
+      slot.s.dir = -1;
+      if (slot.s.beat > 0) {
+        slot.s.beat--;
+        audio.emit("back", {});
+        emit("move");
+      } else if (cur > 0) {
+        deck.go(cur - 1, {
+          with: scenes[cur].enterWith || "fade",
+          reverse: true,
+          beat: scenes[cur - 1].beats.length - 1,
+        });
+      }
+    },
+
+    async go(targetIdx, { with: trName = "fade", reverse = false, beat = 0 } = {}) {
+      if (targetIdx === cur || targetIdx < 0 || targetIdx >= slots.length) return;
+      const targetSlot = slots[targetIdx];
+      await targetSlot.init();
+      startTransitionTo(targetIdx, { with: trName, reverse, beat });
+    },
+
+    jump(idOrIndex, beat = 0) {
+      const idx =
+        typeof idOrIndex === "number"
+          ? idOrIndex
+          : scenes.findIndex((sc) => sc.id === idOrIndex);
+      if (idx < 0 || idx >= slots.length) return;
+      if (idx === cur && !trans) {
+        slots[idx].reset(beat);
+        for (let b = 0; b < beat; b++) {
+          slots[idx].s.p[b] = 1;
+          slots[idx].s._since[b] = 30;
+        }
+        if (slots[idx].inst.enter) slots[idx].inst.enter(slots[idx].s);
+        emit("move");
+        return;
+      }
+      if (trans) finishTransition();
+      deck.go(idx, { with: "fade", beat });
+    },
+
+    setAuto(on) {
+      autoPlay = !!on;
+      emit("auto");
+    },
+
+    toggleBlack() {
+      blackTarget = blackTarget ? 0 : 1;
+    },
+
+    mute(val) {
+      muted = val ?? !muted;
+      audio.mute(muted);
+      emit("mute");
+    },
+
+    info() {
+      const slot = slots[trans ? trans.to : cur];
+      return {
+        scene: slot.def.id,
+        index: slot.i,
+        beat: slot.s.beat,
+        title: slot.def.title,
+        notes: (slot.def.notes || [])[slot.s.beat] || "",
+      };
+    },
+
+    async warmAll(onProgress) {
+      resize();
+      for (let i = 0; i < slots.length; i++) {
+        await new Promise((r) => setTimeout(r, 0));
+        await warmSlot(slots[i]);
+        gfx.gl.finish();
+        if (i > 1) slots[i].park(true);
+        if (onProgress) onProgress((i + 1) / slots.length);
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+    },
+
+    async start(startId, startBeat = 0) {
+      resize();
+      const idx = Math.max(
+        0,
+        scenes.findIndex((sc) => sc.id === startId)
+      );
+      await slots[idx].init();
+      slots[idx].park(false);
+      slots[idx].reset(startBeat);
+      for (let b = 0; b < startBeat; b++) {
+        slots[idx].s.p[b] = 1;
+        slots[idx].s._since[b] = 30;
+      }
+      if (slots[idx].inst.enter) slots[idx].inst.enter(slots[idx].s);
+      cur = idx;
+      emit("move");
+      updateParkingAndPrefetch();
+      if (!headless) {
+        lastRaf = performance.now();
+        requestAnimationFrame(rafLoop);
+      }
+    },
+
+    /** Deterministic verification / thumbnail / benchmark API (used in ?headless mode). */
+    test: {
+      resize,
+      draw,
+      captureSnapshot,
+      async seek(sceneId, beat = 0, sec = 0, { mx = 0, my = 0 } = {}) {
+        paused = true;
+        const idx = scenes.findIndex((sc) => sc.id === sceneId);
+        if (idx < 0) throw new Error(`Unknown scene: ${sceneId}`);
+        const slot = slots[idx];
+        await slot.init();
+        slot.park(false);
+        trans = null;
+        cur = idx;
+        slot.reset(0);
+        slot.s.enter = 1;
+        mouse.x = mouse.tx = mx;
+        mouse.y = mouse.ty = my;
+        if (slot.inst.enter) slot.inst.enter(slot.s);
+        const dt = 1 / 60;
+        for (let b = 0; b <= beat; b++) {
+          slot.s.beat = b;
+          const bDef = slot.def.beats[b];
+          const dur =
+            b < beat
+              ? (bDef.delay || 0) + bDef.dur + Math.min(1.5, bDef.hold ?? 1.5)
+              : sec;
+          for (let t = 0; t < dur; t += dt) {
+            elapsed += dt;
+            slot.step(Math.min(dt, dur - t));
+          }
+          if (dur === 0 && b === beat) {
+            slot.step(1e-4);
+          }
+        }
+        draw();
+      },
+
+      async trans(targetSceneId, progress = 0.5) {
+        paused = true;
+        const idx = scenes.findIndex((sc) => sc.id === targetSceneId);
+        if (idx <= 0) throw new Error(`Cannot transition into scene: ${targetSceneId}`);
+        const fromSlot = slots[idx - 1];
+        const toSlot = slots[idx];
+        await fromSlot.init();
+        await toSlot.init();
+        const prevLastBeat = scenes[idx - 1].beats.length - 1;
+        await deck.test.seek(
+          scenes[idx - 1].id,
+          prevLastBeat,
+          scenes[idx - 1].beats[prevLastBeat].dur + 1
+        );
+        cur = idx - 1;
+        try {
+          captureSnapshot(cur);
+        } catch {}
+        const trName = scenes[idx].enterWith || "fade";
+        const tr = getTransition(trName);
+        toSlot.reset(0);
+        if (toSlot.inst.enter) toSlot.inst.enter(toSlot.s);
+        trans = {
+          from: idx - 1,
+          to: idx,
+          T: tr,
+          name: trName,
+          p: 0,
+          t: 0,
+          dur: tr.def.dur,
+          speed: 1,
+          reverse: false,
+          linked: trName !== "fade",
+        };
+        if (tr.inst.start) tr.inst.start();
+        const dt = 1 / 60;
+        while (trans && trans.p < progress - 1e-6) {
+          tick(Math.min(dt, (progress - trans.p) * trans.dur + 1e-5));
+        }
+        draw();
+        trans = null;
+      },
+
+      perf(sceneId, frames = 20) {
+        const idx = scenes.findIndex((sc) => sc.id === sceneId);
+        if (idx < 0) throw new Error(`Unknown scene: ${sceneId}`);
+        return gfx.time(() => {
+          slots[idx].s.t += 1 / 60;
+          slots[idx].render(rtA);
+          gfx.present(rtA, 0, 0);
+        }, frames);
+      },
+
+      async prepareExport({ startScene = 0, startBeat = 0 } = {}) {
+        paused = true;
+        autoPlay = true;
+        trans = null;
+        elapsed = 0;
+        black = 0;
+        blackTarget = 0;
+        mouse.x = mouse.tx = 0;
+        mouse.y = mouse.ty = 0;
+        for (const slot of slots) {
+          await slot.init();
+          slot.park(false);
+        }
+        for (const sc of scenes) {
+          if (sc.enterWith) getTransition(sc.enterWith);
+        }
+        cur = Math.max(0, Math.min(slots.length - 1, startScene));
+        slots[cur].reset(startBeat);
+        for (let b = 0; b < startBeat; b++) {
+          slots[cur].s.p[b] = 1;
+          slots[cur].s._since[b] = 30;
+        }
+        if (slots[cur].inst.enter) slots[cur].inst.enter(slots[cur].s);
+        exportWav = null;
+        exportRec = {
+          t: 0,
+          done: false,
+          timeline: [{ t: 0, scene: scenes[cur].id, beat: startBeat }],
+          sfx: [],
+        };
+        audio.quiet = false;
+        audio._onHit = (name, opts) => {
+          if (exportRec) exportRec.sfx.push({ t: exportRec.t, name, opts: opts || {} });
+        };
+        slots[cur].step(1e-4);
+        draw();
+        return { scenes: slots.length, startScene: scenes[cur].id };
+      },
+
+      stepExport(dt = 1 / 30) {
+        if (!exportRec) throw new Error("Call prepareExport() before stepExport()");
+        if (exportRec.done) {
+          return { done: true, t: exportRec.t, scene: scenes[cur].id, beat: slots[cur].s.beat };
+        }
+        elapsed += dt;
+        black += (blackTarget - black) * damp(6, dt);
+
+        if (trans) {
+          trans.t += dt * trans.speed;
+          trans.p = clamp(trans.t / Math.max(1e-4, trans.dur));
+          const fromSlot = slots[trans.from];
+          const toSlot = slots[trans.to];
+          const prog = trans.reverse ? 1 - trans.p : trans.p;
+          const outSlot = trans.reverse ? toSlot : fromSlot;
+          const inSlot = trans.reverse ? fromSlot : toSlot;
+          outSlot.s.exit = trans.linked ? prog : 0;
+          inSlot.s.enter = trans.linked ? prog : 1;
+          fromSlot.s.q = toSlot.s.q = quality;
+          fromSlot.step(dt);
+          toSlot.step(dt);
+          if (trans.p >= 1) finishTransition();
+        } else {
+          const slot = slots[cur];
+          slot.s.q = quality;
+          slot.step(dt);
+          const beatDef = slot.def.beats[slot.s.beat];
+          if (
+            slot.s._since[slot.s.beat] >
+            (beatDef.delay || 0) + beatDef.dur + (beatDef.hold ?? 3)
+          ) {
+            if (cur === slots.length - 1 && slot.s.beat === slot.s.n - 1) {
+              exportRec.done = true;
+            } else if (slot.s.beat < slot.s.n - 1) {
+              slot.s.beat++;
+              slot.s.dir = 1;
+              audio.emit("beat", { scene: slot.def.id, beat: slot.s.beat });
+              emit("move");
+            } else if (cur < slots.length - 1) {
+              startTransitionTo(cur + 1, { with: scenes[cur + 1].enterWith || "fade" });
+            }
+          }
+        }
+
+        exportRec.t += dt;
+        draw();
+        const activeIdx = trans ? trans.to : cur;
+        return {
+          done: exportRec.done,
+          t: exportRec.t,
+          scene: scenes[activeIdx].id,
+          beat: slots[activeIdx].s.beat,
+        };
+      },
+
+      async prepareExportAudio() {
+        if (!exportRec) throw new Error("No export recording available");
+        audio._onHit = null;
+        autoPlay = false;
+        const duration = Math.max(exportRec.t, 0.5);
+        exportWav = await renderAudioMix({
+          pack: audio.pack,
+          score: audio.score,
+          timeline: exportRec.timeline,
+          sfxEvents: exportRec.sfx,
+          duration,
+          masterGain: audio.masterGain ?? 0.75,
+          musicGain: audio.musicGain ?? 0.42,
+          sr: 48000,
+        });
+        return {
+          bytes: exportWav.length,
+          duration,
+          sfxCount: exportRec.sfx.length,
+          timelineCount: exportRec.timeline.length,
+          hasScore: !!audio.score,
+        };
+      },
+
+      readExportAudioChunk(offset = 0, length = 393216) {
+        if (!exportWav) return "";
+        const slice = exportWav.subarray(offset, Math.min(exportWav.length, offset + length));
+        let bin = "";
+        const step = 0x8000;
+        for (let i = 0; i < slice.length; i += step) {
+          bin += String.fromCharCode(...slice.subarray(i, i + step));
+        }
+        return btoa(bin);
+      },
+    },
+  };
+
+  ctx.deck = deck;
+
+  // Interactive mouse / touch / pointer routing
+  if (!headless) {
+    addEventListener("resize", resize);
+
+    const toCoords = (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = 1 - ((ev.clientY - rect.top) / rect.height) * 2;
+      return [nx, ny, ...view.fromClip(nx, ny)];
+    };
+
+    addEventListener("pointerdown", () => audio.unlock(), { passive: true });
+    addEventListener("pointermove", (ev) => {
+      const [nx, ny, px, py] = toCoords(ev);
+      mouse.tx = nx;
+      mouse.ty = ny;
+      mouse.px = px;
+      mouse.py = py;
+      if (cur >= 0 && slots[cur].inst && slots[cur].inst.pointer) {
+        slots[cur].inst.pointer("move", px, py, slots[cur].s);
+      }
+    });
+
+    let downX = 0;
+    let downY = 0;
+    let downAt = 0;
+    let capturedByScene = false;
+
+    canvas.addEventListener("pointerdown", (ev) => {
+      const [, , px, py] = toCoords(ev);
+      mouse.down = true;
+      mouse.px = px;
+      mouse.py = py;
+      downX = ev.clientX;
+      downY = ev.clientY;
+      downAt = performance.now();
+      capturedByScene = !!(
+        cur >= 0 &&
+        slots[cur].inst &&
+        slots[cur].inst.pointer &&
+        slots[cur].inst.pointer("down", px, py, slots[cur].s)
+      );
+      if (capturedByScene) canvas.setPointerCapture(ev.pointerId);
+      audio.unlock();
+    });
+
+    canvas.addEventListener("pointerup", (ev) => {
+      const [, , px, py] = toCoords(ev);
+      mouse.down = false;
+      const wasCaptured = capturedByScene;
+      capturedByScene = false;
+      if (cur >= 0 && slots[cur].inst && slots[cur].inst.pointer) {
+        slots[cur].inst.pointer("up", px, py, slots[cur].s);
+      }
+      if (wasCaptured) return;
+      const dx = ev.clientX - downX;
+      const dy = ev.clientY - downY;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+        if (dx < 0) deck.advance();
+        else deck.back();
+        return;
+      }
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && performance.now() - downAt < 600) {
+        if (ev.button === 2) return;
+        deck.advance();
+      }
+    });
+
+    canvas.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      deck.back();
+    });
+  }
+
+  return deck;
+}

@@ -1,0 +1,363 @@
+/**
+ * WebGL2 / Three.js graphics wrapper with:
+ * - Managed FBOs + automatic resize + VRAM parking per owner
+ * - Fullscreen GLSL 300 es shader passes
+ * - 6-mip Bloom + AgX/ACES tone mapping + cinematic color grading (post)
+ * - Dithered screen presentation (present)
+ * - GPU timing helper (time)
+ */
+
+import * as THREE from "three";
+import {
+  GLSL_HASH,
+  GLSL_COLOR,
+  FULLSCREEN_VERT,
+  FULLSCREEN_FRAG_HEAD,
+} from "./glsl.js";
+
+export function createGfx(canvas, { headless = false } = {}) {
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,
+    alpha: false,
+    stencil: false,
+    powerPreference: "high-performance",
+    preserveDrawingBuffer: headless,
+  });
+  renderer.autoClear = false;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.debug.checkShaderErrors = true;
+
+  const gl = renderer.getContext();
+  gl.getExtension("EXT_color_buffer_float");
+  gl.getExtension("EXT_color_buffer_half_float");
+  gl.getExtension("OES_texture_float_linear");
+
+  // Fullscreen oversized triangle (avoids diagonal seam)
+  const fsGeo = new THREE.BufferGeometry();
+  fsGeo.setAttribute(
+    "position",
+    new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)
+  );
+  const fsCam = new THREE.Camera();
+  const targets = new Set();
+
+  const gfx = {
+    THREE,
+    r: renderer,
+    gl,
+    W: 2,
+    H: 2,
+    aspect: 1,
+    q: 1,
+    owner: null,
+
+    target({
+      scale = 1,
+      w = 0,
+      h = 0,
+      samples = 0,
+      depth = false,
+      depthTexture = false,
+      type = THREE.HalfFloatType,
+      filter = THREE.LinearFilter,
+      wrap = THREE.ClampToEdgeWrapping,
+      mips = false,
+      count = 1,
+    } = {}) {
+      const rt = new THREE.WebGLRenderTarget(
+        w || Math.max(1, Math.round(gfx.W * scale)),
+        h || Math.max(1, Math.round(gfx.H * scale)),
+        {
+          samples,
+          depthBuffer: depth || depthTexture,
+          type,
+          minFilter: mips ? THREE.LinearMipmapLinearFilter : filter,
+          magFilter: filter,
+          wrapS: wrap,
+          wrapT: wrap,
+          generateMipmaps: mips,
+          count,
+        }
+      );
+      if (depthTexture) {
+        rt.depthTexture = new THREE.DepthTexture(
+          rt.width,
+          rt.height,
+          THREE.UnsignedIntType
+        );
+      }
+      rt._scale = scale;
+      rt._fixed = !!w;
+      rt._owner = gfx.owner;
+      rt._parked = false;
+      targets.add(rt);
+      return rt;
+    },
+
+    free(rt) {
+      targets.delete(rt);
+      rt.dispose();
+    },
+
+    /** Shrink/restore non-fixed FBOs owned by a scene/transition to save VRAM. */
+    park(owner, parked) {
+      for (const rt of targets) {
+        if (rt._owner === owner && !rt._fixed && rt._parked !== parked) {
+          rt._parked = parked;
+          if (parked) {
+            rt.setSize(2, 2);
+          } else {
+            rt.setSize(
+              Math.max(1, Math.round(gfx.W * rt._scale)),
+              Math.max(1, Math.round(gfx.H * rt._scale))
+            );
+          }
+        }
+      }
+    },
+
+    resize(w, h, canvasW = w, canvasH = h) {
+      gfx.W = w;
+      gfx.H = h;
+      gfx.aspect = w / h;
+      renderer.setSize(canvasW, canvasH, false);
+      for (const rt of targets) {
+        if (!rt._fixed && !rt._parked) {
+          rt.setSize(
+            Math.max(1, Math.round(w * rt._scale)),
+            Math.max(1, Math.round(h * rt._scale))
+          );
+        }
+      }
+    },
+
+    pass(
+      fragBody,
+      uniformsInit = {},
+      { blending = THREE.NoBlending, defines = {}, transparent = false } = {}
+    ) {
+      const uniforms = {
+        uRes: { value: new THREE.Vector2() },
+        uTime: { value: 0 },
+      };
+      for (const key in uniformsInit) {
+        const val = uniformsInit[key];
+        uniforms[key] =
+          val && typeof val === "object" && "value" in val ? val : { value: val };
+      }
+      const defs = Object.entries(defines)
+        .map(([k, v]) => `#define ${k} ${v}\n`)
+        .join("");
+
+      const material = new THREE.RawShaderMaterial({
+        vertexShader: FULLSCREEN_VERT,
+        fragmentShader: FULLSCREEN_FRAG_HEAD + defs + fragBody,
+        uniforms,
+        glslVersion: THREE.GLSL3,
+        depthTest: false,
+        depthWrite: false,
+        blending,
+        transparent,
+      });
+      const mesh = new THREE.Mesh(fsGeo, material);
+      mesh.frustumCulled = false;
+      const scene = new THREE.Scene();
+      scene.add(mesh);
+      scene.matrixWorldAutoUpdate = false;
+
+      return {
+        u: uniforms,
+        material,
+        render(out, clear = false) {
+          uniforms.uRes.value.set(out ? out.width : gfx.W, out ? out.height : gfx.H);
+          renderer.setRenderTarget(out);
+          if (clear) renderer.clear();
+          renderer.render(scene, fsCam);
+        },
+        dispose() {
+          material.dispose();
+        },
+      };
+    },
+
+    draw(scene, camera, out, { clear = true, clearDepth = false, color = null, alpha = 1 } = {}) {
+      renderer.setRenderTarget(out);
+      if (clear) {
+        if (color !== null) renderer.setClearColor(color, alpha);
+        else renderer.setClearColor(0, 1);
+        renderer.clear(true, true, false);
+      } else if (clearDepth) {
+        renderer.clear(false, true, false);
+      }
+      renderer.render(scene, camera);
+    },
+
+    copy(src, out) {
+      copyPass.u.tA.value = src.texture || src;
+      copyPass.render(out);
+    },
+
+    /** Synchronously measure average GPU frame time in milliseconds. */
+    time(fn, iterations = 12) {
+      const px = new Uint8Array(4);
+      const sync = () => {
+        renderer.setRenderTarget(null);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      };
+      fn();
+      sync();
+      const t0 = performance.now();
+      for (let i = 0; i < iterations; i++) fn();
+      sync();
+      return (performance.now() - t0) / iterations;
+    },
+  };
+
+  const copyPass = gfx.pass("uniform sampler2D tA; void main(){ o=texture(tA,vUv); }", {
+    tA: null,
+  });
+
+  // 6-level dual-Kawase / Jimenez bloom pyramid
+  const BLOOM_MIPS = 6;
+  const downTargets = [];
+  const upTargets = [];
+  for (let i = 0; i < BLOOM_MIPS; i++) {
+    const scale = 1 / (2 << i);
+    downTargets.push(gfx.target({ scale }));
+    upTargets.push(gfx.target({ scale }));
+  }
+
+  const bloomDown = gfx.pass(
+    `uniform sampler2D tA; uniform vec2 uPx; uniform float uThr,uFirst;
+    vec3 s(vec2 d){ vec3 c=texture(tA,vUv+d*uPx).rgb; c=min(max(c,0.),vec3(400.)); if(uFirst>.5){ float l=max(c.r,max(c.g,c.b)); float k=max(0.,l-uThr)/max(l,1e-4); c*=k; c/=1.+dot(c,vec3(.2126,.7152,.0722))*.12; } return c; }
+    void main(){ vec3 c=s(vec2(0))*.125; c+=(s(vec2(-1,-1))+s(vec2(1,-1))+s(vec2(-1,1))+s(vec2(1,1)))*.125; c+=(s(vec2(-2,0))+s(vec2(2,0))+s(vec2(0,-2))+s(vec2(0,2)))*.0625; c+=(s(vec2(-2,-2))+s(vec2(2,-2))+s(vec2(-2,2))+s(vec2(2,2)))*.03125; o=vec4(c,1.); }`,
+    { tA: null, uPx: new THREE.Vector2(), uThr: 1, uFirst: 0 }
+  );
+
+  const bloomUp = gfx.pass(
+    `uniform sampler2D tA,tB; uniform vec2 uPx; uniform float uR;
+    void main(){ vec3 c=vec3(0); for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ float w=(x==0?2.:1.)*(y==0?2.:1.); c+=w*texture(tA,vUv+vec2(x,y)*uPx).rgb; } o=vec4(texture(tB,vUv).rgb+c/16.*uR,1.); }`,
+    { tA: null, tB: null, uPx: new THREE.Vector2(), uR: 1 }
+  );
+
+  const postPass = gfx.pass(
+    GLSL_COLOR +
+      GLSL_HASH +
+      `
+    uniform sampler2D tA,tB; uniform float uExp,uBloom,uTone,uCon,uSat,uVig,uGrain,uCA,uHal,uFade; uniform vec3 uLift,uGain,uFadeC;
+    vec3 agx(vec3 v){ const mat3 M=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104);
+      v=M*v; v=clamp(log2(max(v,1e-10)),-12.47393,4.026069); v=(v+12.47393)/(4.026069+12.47393);
+      vec3 x2=v*v,x4=x2*x2; v=15.5*x4*x2-40.14*x4*v+31.96*x4-6.868*x2*v+.4298*x2+.1191*v-.00232;
+      const mat3 I=mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,-.0980208811401368,1.15190312990417,-.0980434501171241,-.0990297440797205,-.0989611768448433,1.15107367264116);
+      return pow(max(I*v,0.),vec3(2.2)); }
+    vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
+    void main(){ vec2 d=vUv-.5; vec3 c;
+      if(uCA>0.){ vec2 k=d*dot(d,d)*uCA; c=vec3(texture(tA,vUv-k).r,texture(tA,vUv).g,texture(tA,vUv+k).b); } else c=texture(tA,vUv).rgb;
+      c=max(c,0.); vec3 b=texture(tB,vUv).rgb; c+=b*uBloom*vec3(1.+uHal*.35,1.,1.-uHal*.35); c*=uExp;
+      if(uTone>1.5) c=aces(c); else if(uTone>.5) c=agx(c);
+      c=toSrgb(c); c=(c-.5)*uCon+.5; c=mix(vec3(luma(c)),c,uSat); c=c*uGain+uLift*(1.-c);
+      c*=1.-uVig*smoothstep(.25,1.05,length(d*vec2(uRes.x/uRes.y,1.)*1.1)); c=mix(c,uFadeC,uFade);
+      if(uGrain>0.){ float n=hash13(vec3(gl_FragCoord.xy,fract(uTime*7.3)*97.)); c+=(n-.5)*uGrain*(1.-abs(luma(c)-.5)); }
+      o=vec4(clamp(c,0.,1.),1.); }`,
+    {
+      tA: null,
+      tB: null,
+      uExp: 1,
+      uBloom: 0,
+      uTone: 1,
+      uCon: 1,
+      uSat: 1,
+      uVig: 0,
+      uGrain: 0,
+      uCA: 0,
+      uHal: 0,
+      uFade: 0,
+      uLift: new THREE.Vector3(),
+      uGain: new THREE.Vector3(1, 1, 1),
+      uFadeC: new THREE.Vector3(),
+    }
+  );
+
+  gfx.post = (src, out, opts = {}) => {
+    const {
+      exposure = 1,
+      bloom = 0,
+      threshold = 1,
+      radius = 0.85,
+      tone = "agx",
+      contrast = 1,
+      saturation = 1,
+      vignette = 0,
+      grain = 0,
+      ca = 0,
+      halation = 0,
+      lift = [0, 0, 0],
+      gain = [1, 1, 1],
+      fade = 0,
+      fadeColor = [0, 0, 0],
+      time = 0,
+    } = opts;
+
+    if (bloom > 0) {
+      let cur = src;
+      for (let i = 0; i < BLOOM_MIPS; i++) {
+        bloomDown.u.tA.value = cur.texture;
+        bloomDown.u.uPx.value.set(1 / cur.width, 1 / cur.height);
+        bloomDown.u.uFirst.value = i ? 0 : 1;
+        bloomDown.u.uThr.value = threshold;
+        bloomDown.render(downTargets[i]);
+        cur = downTargets[i];
+      }
+      let up = downTargets[BLOOM_MIPS - 1];
+      for (let i = BLOOM_MIPS - 2; i >= 0; i--) {
+        bloomUp.u.tA.value = up.texture;
+        bloomUp.u.tB.value = downTargets[i].texture;
+        bloomUp.u.uPx.value.set(1 / up.width, 1 / up.height);
+        bloomUp.u.uR.value = radius;
+        bloomUp.render(upTargets[i]);
+        up = upTargets[i];
+      }
+    }
+
+    const u = postPass.u;
+    u.tA.value = src.texture;
+    u.tB.value = upTargets[0].texture;
+    u.uExp.value = exposure;
+    u.uBloom.value = (bloom / BLOOM_MIPS) * 1.6;
+    u.uTone.value = tone === "aces" ? 2 : tone === "agx" ? 1 : 0;
+    u.uCon.value = contrast;
+    u.uSat.value = saturation;
+    u.uVig.value = vignette;
+    u.uGrain.value = grain;
+    u.uCA.value = ca;
+    u.uHal.value = halation;
+    u.uLift.value.set(...lift);
+    u.uGain.value.set(...gain);
+    u.uFade.value = fade;
+    u.uFadeC.value.set(...fadeColor);
+    u.uTime.value = time;
+    postPass.render(out);
+  };
+
+  const presentPass = gfx.pass(
+    GLSL_HASH +
+      `uniform sampler2D tA; uniform float uBlack;
+      void main(){
+        vec3 c=texture(tA,vUv).rgb*(1.-uBlack);
+        float n=hash13(vec3(gl_FragCoord.xy,fract(uTime)*61.))+hash13(vec3(gl_FragCoord.xy,fract(uTime)*61.+7.))-1.;
+        vec3 d=c+n/255.;
+        o=vec4(all(greaterThan(c,vec3(.9985)))?vec3(1.):d,1.);
+      }`,
+    { tA: null, uBlack: 0 }
+  );
+
+  gfx.present = (src, time = 0, black = 0) => {
+    presentPass.u.tA.value = src.texture;
+    presentPass.u.uTime.value = time;
+    presentPass.u.uBlack.value = black;
+    presentPass.render(null);
+  };
+
+  return gfx;
+}

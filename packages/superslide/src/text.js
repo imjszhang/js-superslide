@@ -1,0 +1,628 @@
+/**
+ * GPU-instanced dynamic typography engine (TextBlock).
+ *
+ * Features:
+ * - Rich text spans: string OR [{ t, size?, font?, color? }, ...]
+ * - Space-based Latin wrapping + character-level CJK wrapping with punctuation rules
+ * - Dynamic resolution-aware Canvas2D glyph atlas (auto re-rasterizes on resize)
+ * - Per-glyph GPU attributes: dx, dy, scale, sx, sy, rot, skew, alpha, color, line clip,
+ *   and 28-tap Vogel-disk Gaussian blur in fragment shader
+ * - 7 built-in kinetic presets: rise, blur, type, fade, scatter, track, drop
+ * - .in3D() helper to place text directly inside 3D Three.js scenes (linear HDR)
+ */
+
+import * as THREE from "three";
+import { clamp, ease, hash11, hexToRgb } from "./math.js";
+import { fontCss, DEFAULT_FONT_PRESETS } from "./fonts.js";
+
+const TEXT_VERT = `precision highp float;
+in vec2 position;
+in vec4 iRect,iUv,iT,iF,iC;
+in vec4 iX;
+uniform mat4 projectionMatrix,modelViewMatrix;
+uniform float uFlip;
+out vec2 vUv;
+out vec4 vC;
+out vec4 vF;
+out vec2 vP;
+out vec4 vClip;
+flat out vec4 vCell;
+void main(){
+  vec2 c=iRect.xy+iRect.zw*.5;
+  vec2 q=position*iRect.zw*iX.xy*iT.z;
+  q.x+=-q.y*iF.w;
+  float s=sin(iT.w),k=cos(iT.w);
+  q=vec2(q.x*k-q.y*s,q.x*s+q.y*k);
+  vec2 p=c+q+iT.xy;
+  vP=p;
+  vUv=iUv.xy+(position+.5)*iUv.zw;
+  vCell=vec4(iUv.xy,iUv.xy+iUv.zw);
+  vC=iC;
+  vF=iF;
+  vClip=vec4(iX.zw,0.,0.);
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p.x,uFlip>.5?-p.y:p.y,0.,1.);
+}`;
+
+const TEXT_FRAG = `precision highp float;
+in vec2 vUv;
+in vec4 vC,vF;
+in vec2 vP;
+in vec4 vClip;
+flat in vec4 vCell;
+out vec4 o;
+uniform sampler2D tA;
+uniform vec2 uPx;
+uniform float uAlpha,uLinear,uGain,uPpu;
+float s(vec2 u){
+  return any(lessThan(u,vCell.xy))||any(greaterThan(u,vCell.zw))?0.:texture(tA,u).a;
+}
+void main(){
+  if(vF.z>.5&&(vP.y<vClip.x||vP.y>vClip.y)) discard;
+  float a;
+  float b=vF.y*uPpu;
+  if(b<.4) a=s(vUv);
+  else {
+    a=0.; float w=0.;
+    for(int i=0;i<28;i++){
+      float f=(float(i)+.5)/28.;
+      float r=sqrt(f)*b;
+      float t=float(i)*2.399963;
+      float g=exp(-2.2*f);
+      a+=g*s(vUv+vec2(cos(t),sin(t))*r*uPx);
+      w+=g;
+    }
+    a/=w;
+  }
+  a*=vF.x*uAlpha;
+  vec3 c=vC.rgb;
+  if(uLinear>.5) c=mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));
+  c*=uGain;
+  o=vec4(c*a,a*vC.a);
+}`;
+
+const QUAD_GEO = (() => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute(
+    "position",
+    new THREE.BufferAttribute(new Float32Array([-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5]), 2)
+  );
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+})();
+
+const measureCtx =
+  typeof document !== "undefined"
+    ? document.createElement("canvas").getContext("2d")
+    : null;
+
+const CJK_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF\u3000-\u303F]/;
+const NO_LINE_START = new Set([
+  "，",
+  "。",
+  "！",
+  "？",
+  "；",
+  "：",
+  "、",
+  "）",
+  "》",
+  "」",
+  "』",
+  "】",
+  "”",
+  "’",
+  ".",
+  ",",
+  "!",
+  "?",
+  ";",
+  ":",
+  ")",
+  "]",
+]);
+
+/** Tokenize a line of glyph records into wrap units supporting both Latin words and CJK chars. */
+function tokenizeWrapUnits(chars) {
+  const units = [];
+  let buf = [];
+  const flush = () => {
+    if (buf.length) {
+      units.push(buf);
+      buf = [];
+    }
+  };
+  for (const chObj of chars) {
+    const ch = chObj.ch;
+    if (ch === " ") {
+      flush();
+      units.push([chObj]);
+    } else if (CJK_RE.test(ch)) {
+      if (NO_LINE_START.has(ch) && (buf.length || units.length)) {
+        if (buf.length) {
+          buf.push(chObj);
+          flush();
+        } else {
+          units[units.length - 1].push(chObj);
+        }
+      } else {
+        flush();
+        units.push([chObj]);
+      }
+    } else {
+      buf.push(chObj);
+    }
+  }
+  flush();
+  return units;
+}
+
+export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS) {
+  const blocks = new Set();
+
+  class TextBlock {
+    constructor(text, opts = {}) {
+      this.o = {
+        x: 0,
+        y: 0,
+        size: 48,
+        font: "display",
+        color: "#ffffff",
+        align: "left",
+        valign: "top",
+        leading: 1.12,
+        tracking: 0,
+        maxWidth: 0,
+        raster: 1,
+        ...opts,
+      };
+      this.alpha = 1;
+      this.x = this.o.x;
+      this.y = this.o.y;
+      this.scale = 1;
+      this.rotation = 0;
+      this.max = 0;
+      this._ppu = 0;
+
+      this.mat = new THREE.RawShaderMaterial({
+        vertexShader: TEXT_VERT,
+        fragmentShader: TEXT_FRAG,
+        glslVersion: THREE.GLSL3,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        blendSrcAlpha: THREE.OneFactor,
+        blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+        uniforms: {
+          tA: { value: null },
+          uPx: { value: new THREE.Vector2() },
+          uAlpha: { value: 1 },
+          uLinear: { value: 0 },
+          uGain: { value: 1 },
+          uFlip: { value: 0 },
+          uPpu: { value: 1 },
+        },
+      });
+
+      this.canvas = document.createElement("canvas");
+      this.tex = new THREE.CanvasTexture(this.canvas);
+      this.tex.colorSpace = THREE.NoColorSpace;
+      this.tex.generateMipmaps = false;
+      this.tex.minFilter = this.tex.magFilter = THREE.LinearFilter;
+      this.tex.premultiplyAlpha = false;
+      this.tex.flipY = false;
+      this.mat.uniforms.tA.value = this.tex;
+
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+      this.mesh = new THREE.Mesh(geo, this.mat);
+      this.mesh.frustumCulled = false;
+      this.mesh.renderOrder = 10;
+      this.mesh.onBeforeRender = () => this._sync();
+
+      blocks.add(this);
+      this.set(text);
+    }
+
+    set(text) {
+      if (text === this.text) return this;
+      this.text = text;
+      this._layout();
+      this._ppu = 0;
+      this._raster();
+      if (this._fn) this.animate(this._fn);
+      else this.animate(null);
+      return this;
+    }
+
+    style(patch) {
+      Object.assign(this.o, patch);
+      if ("x" in patch) this.x = patch.x;
+      if ("y" in patch) this.y = patch.y;
+      if (
+        patch.size ||
+        patch.font ||
+        patch.align ||
+        patch.valign ||
+        patch.tracking !== undefined ||
+        patch.leading ||
+        patch.maxWidth !== undefined ||
+        patch.color
+      ) {
+        const cur = this.text;
+        this.text = null;
+        this.set(cur);
+      }
+      return this;
+    }
+
+    _layout() {
+      const o = this.o;
+      const spans =
+        typeof this.text === "string" ? [{ t: this.text }] : this.text || [{ t: "" }];
+      const chars = [];
+      let idx = 0;
+      for (const sp of spans) {
+        for (const ch of String(sp.t ?? "")) {
+          chars.push({
+            ch,
+            size: sp.size || o.size,
+            font: sp.font || o.font,
+            color: sp.color || o.color,
+            i: idx++,
+          });
+        }
+      }
+
+      let rawLines = [[]];
+      for (const c of chars) {
+        if (c.ch === "\n") rawLines.push([]);
+        else rawLines[rawLines.length - 1].push(c);
+      }
+
+      const measureLine = (arr) => {
+        let x = 0;
+        let i = 0;
+        while (i < arr.length) {
+          let j = i;
+          while (
+            j < arr.length &&
+            arr[j].font === arr[i].font &&
+            arr[j].size === arr[i].size
+          ) {
+            j++;
+          }
+          measureCtx.font = fontCss(arr[i].font, arr[i].size, fontPresets);
+          let acc = "";
+          for (let k = i; k < j; k++) {
+            acc += arr[k].ch;
+            const totalW = measureCtx.measureText(acc).width;
+            const chW = measureCtx.measureText(arr[k].ch).width;
+            arr[k].x = x + totalW - chW + (k - i) * o.tracking * arr[k].size;
+            arr[k].w = chW;
+          }
+          x += measureCtx.measureText(acc).width + (j - i) * o.tracking * arr[i].size;
+          i = j;
+        }
+        return x - (arr.length ? o.tracking * arr[arr.length - 1].size : 0);
+      };
+
+      if (o.maxWidth) {
+        const wrapped = [];
+        for (const ln of rawLines) {
+          const units = tokenizeWrapUnits(ln);
+          let cur = [];
+          for (const unit of units) {
+            const candidate = cur.concat(unit);
+            if (cur.length && measureLine(candidate) > o.maxWidth) {
+              while (cur.length && cur[cur.length - 1].ch === " ") cur.pop();
+              wrapped.push(cur);
+              let next = unit.slice();
+              while (next.length && next[0].ch === " ") next.shift();
+              cur = next;
+            } else {
+              cur = candidate;
+            }
+          }
+          wrapped.push(cur);
+        }
+        rawLines = wrapped;
+      }
+
+      const lineHeights = rawLines.map(
+        (ln) =>
+          Math.max(o.size * (ln.length ? 0 : 1), ...ln.map((c) => c.size), 0) * o.leading
+      );
+      this.height = lineHeights.reduce((a, b) => a + b, 0);
+      this.width = 0;
+      this.glyphs = [];
+      this.lines = [];
+
+      rawLines.forEach((ln) => {
+        const w = measureLine(ln);
+        this.width = Math.max(this.width, w);
+        ln._w = w;
+      });
+
+      const yStart =
+        o.valign === "middle"
+          ? -this.height / 2
+          : o.valign === "bottom"
+            ? -this.height
+            : o.valign === "base"
+              ? -lineHeights[0] * 0.5 - o.size * 0.35
+              : 0;
+
+      let yCursor = 0;
+      let wordCount = 0;
+      let glyphCount = 0;
+
+      rawLines.forEach((ln, lineIdx) => {
+        const xOff =
+          o.align === "center" ? -ln._w / 2 : o.align === "right" ? -ln._w : 0;
+        const lh = lineHeights[lineIdx];
+        const maxFontSize = Math.max(0, ...ln.map((c) => c.size));
+        const base = yStart + yCursor + lh * 0.5 + maxFontSize * 0.35;
+        this.lines.push({ x: xOff, y: yStart + yCursor, w: ln._w, h: lh, base });
+
+        let inWord = false;
+        ln.forEach((c, colIdx) => {
+          if (c.ch === " ") {
+            inWord = false;
+            return;
+          }
+          if (!inWord || CJK_RE.test(c.ch)) {
+            wordCount++;
+            inWord = !CJK_RE.test(c.ch);
+          }
+          this.glyphs.push({
+            ch: c.ch,
+            n: glyphCount++,
+            ci: c.i,
+            line: lineIdx,
+            j: colIdx,
+            word: wordCount - 1,
+            x: xOff + c.x,
+            y: base,
+            w: c.w,
+            size: c.size,
+            font: c.font,
+            color: hexToRgb(c.color),
+            alphaC: 1,
+            top: yStart + yCursor,
+            bot: yStart + yCursor + lh,
+            cx: xOff + c.x + c.w / 2,
+            cy: yStart + yCursor + lh / 2,
+          });
+        });
+        yCursor += lh;
+      });
+
+      this.n = glyphCount;
+      this.words = wordCount;
+      this.box = {
+        x:
+          o.align === "center"
+            ? -this.width / 2
+            : o.align === "right"
+              ? -this.width
+              : 0,
+        y: yStart,
+        w: this.width,
+        h: this.height,
+      };
+
+      if (glyphCount > this.max || !this.buf) {
+        this.max = Math.max(24, glyphCount);
+        const geo = new THREE.InstancedBufferGeometry();
+        geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+        geo.setIndex(QUAD_GEO.index.clone());
+        geo.setAttribute("position", QUAD_GEO.getAttribute("position").clone());
+        this.buf = new THREE.InstancedInterleavedBuffer(
+          new Float32Array(this.max * 24),
+          24,
+          1
+        );
+        this.buf.setUsage(THREE.DynamicDrawUsage);
+        ["iRect", "iUv", "iT", "iF", "iC", "iX"].forEach((name, idxAttr) => {
+          geo.setAttribute(
+            name,
+            new THREE.InterleavedBufferAttribute(this.buf, 4, idxAttr * 4)
+          );
+        });
+        this.mesh.geometry.dispose();
+        this.mesh.geometry = geo;
+      }
+      this.mesh.geometry.instanceCount = glyphCount;
+    }
+
+    _raster() {
+      const ppu = Math.min(Math.max(getPpu() * this.o.raster, 0.25), 6);
+      if (Math.abs(ppu - this._ppu) < 0.001) return;
+      this._ppu = ppu;
+
+      const padOf = (g) => g.size * 0.3 + 3;
+      const estArea =
+        this.glyphs.reduce(
+          (acc, g) => acc + (g.w + 2 * padOf(g)) * (g.size * 1.5 + 2 * padOf(g)),
+          0
+        ) *
+        ppu *
+        ppu;
+      const atlasW = Math.min(8192, Math.max(64, Math.ceil(Math.sqrt(estArea) * 1.15 + 64)));
+
+      let cx = 1;
+      let cy = 1;
+      let rowH = 0;
+      const slots = [];
+      for (const g of this.glyphs) {
+        const w = Math.ceil((g.w + 2 * padOf(g)) * ppu);
+        const h = Math.ceil((g.size * 1.25 + 2 * padOf(g)) * ppu);
+        if (cx + w + 1 > atlasW) {
+          cx = 1;
+          cy += rowH + 1;
+          rowH = 0;
+        }
+        slots.push([cx, cy, w, h]);
+        cx += w + 1;
+        rowH = Math.max(rowH, h);
+      }
+
+      const atlasH = Math.max(4, cy + rowH + 1);
+      if (this.canvas.width !== atlasW || this.canvas.height !== atlasH) {
+        this.canvas.width = atlasW;
+        this.canvas.height = atlasH;
+        this.tex.dispose();
+      }
+      const ctx2d = this.canvas.getContext("2d");
+      ctx2d.clearRect(0, 0, atlasW, atlasH);
+      ctx2d.fillStyle = "#fff";
+      ctx2d.textBaseline = "alphabetic";
+
+      this.glyphs.forEach((g, idx) => {
+        const [sx, sy, sw, sh] = slots[idx];
+        ctx2d.font = fontCss(g.font, g.size * ppu, fontPresets);
+        const pad = padOf(g);
+        ctx2d.fillText(g.ch, sx + pad * ppu, sy + (pad + g.size * 0.95) * ppu);
+        g.rect = [g.x - pad, g.y - pad - g.size * 0.95, sw / ppu, sh / ppu];
+        g.uv = [sx / atlasW, sy / atlasH, sw / atlasW, sh / atlasH];
+      });
+
+      this.tex.needsUpdate = true;
+      this.mat.uniforms.uPx.value.set(1 / atlasW, 1 / atlasH);
+      this.mat.uniforms.uPpu.value = ppu;
+      this._dirty = true;
+    }
+
+    _sync() {
+      this.mat.uniforms.uAlpha.value = this.alpha;
+    }
+
+    animate(fn) {
+      this._raster();
+      this._fn = fn;
+      const arr = this.buf.array;
+      const out = {};
+      this.glyphs.forEach((g, idx) => {
+        out.dx = out.dy = out.rot = out.blur = out.clip = out.skew = 0;
+        out.scale = out.sx = out.sy = out.alpha = 1;
+        out.r = g.color[0];
+        out.g = g.color[1];
+        out.b = g.color[2];
+        if (fn) fn(g, out, this);
+        const base = idx * 24;
+        arr.set(g.rect, base);
+        arr.set(g.uv, base + 4);
+        arr[base + 8] = out.dx;
+        arr[base + 9] = out.dy;
+        arr[base + 10] = out.scale;
+        arr[base + 11] = out.rot;
+        arr[base + 12] = out.alpha;
+        arr[base + 13] = out.blur;
+        arr[base + 14] = out.clip;
+        arr[base + 15] = out.skew;
+        arr[base + 16] = out.r;
+        arr[base + 17] = out.g;
+        arr[base + 18] = out.b;
+        arr[base + 19] = 1;
+        arr[base + 20] = out.sx;
+        arr[base + 21] = out.sy;
+        arr[base + 22] = g.top;
+        arr[base + 23] = g.bot;
+      });
+      this.buf.needsUpdate = true;
+      this.mesh.position.set(this.x, this.y, 0);
+      this.mesh.scale.setScalar(this.scale);
+      this.mesh.rotation.z = this.rotation;
+      this.mesh.visible = this.alpha > 0.001;
+      return this;
+    }
+
+    show(
+      p,
+      { style = "rise", q = 0, stagger = 0.5, by = "glyph", seed = 1 } = {}
+    ) {
+      const total =
+        by === "word" ? this.words : by === "line" ? this.lines.length : this.n;
+      if (p <= 0 || q >= 1) {
+        this.mesh.visible = false;
+        return this;
+      }
+      this.animate((g, out) => {
+        const idx = by === "word" ? g.word : by === "line" ? g.line : g.n;
+        const off = total > 1 ? (idx / (total - 1)) * stagger : 0;
+        const tin = clamp((p - off) / Math.max(1e-4, 1 - stagger));
+        const tout = clamp((q - off) / Math.max(1e-4, 1 - stagger));
+        const ei = ease.out4(tin);
+        const eo = ease.in3(tout);
+
+        if (style === "rise") {
+          out.dy = (1 - ei) * g.size * 1.15 - eo * g.size * 1.15;
+          out.clip = 1;
+          out.alpha = tin > 0 ? 1 : 0;
+        } else if (style === "blur") {
+          out.alpha = ease.out2(tin) * (1 - eo);
+          out.blur = (1 - ei + eo) * g.size * 0.28;
+          out.dx = (1 - ei) * g.size * 0.12;
+          out.scale = 1 + (1 - ei) * 0.06;
+        } else if (style === "type") {
+          out.alpha = tin > 0 && tout < 1 ? 1 : 0;
+        } else if (style === "fade") {
+          out.alpha = ease.out2(tin) * (1 - eo);
+        } else if (style === "scatter") {
+          const ang = hash11(g.n + seed * 17) * 6.283;
+          const dist = (1 - ei) * (200 + 500 * hash11(g.n * 3 + seed)) + eo * 600;
+          out.dx = Math.cos(ang) * dist;
+          out.dy = Math.sin(ang) * dist;
+          out.rot = (1 - ei + eo) * (hash11(g.n + 5) - 0.5) * 5;
+          out.alpha = ease.out2(tin * 2) * (1 - eo);
+        } else if (style === "track") {
+          out.dx = (g.cx - this.box.x - this.box.w / 2) * ((1 - ei) * 0.35 + eo * 0.5);
+          out.alpha = ease.out2(tin) * (1 - eo);
+          out.blur = (1 - ei + eo) * 6;
+        } else if (style === "drop") {
+          const b = ease.outBack(tin, 1.9);
+          out.dy = (1 - b) * -g.size * 0.9 + eo * g.size;
+          out.rot = (1 - b) * (hash11(g.n + seed) - 0.5) * 0.8;
+          out.alpha = ease.out2(tin * 2) * (1 - eo);
+        }
+      });
+      return this;
+    }
+
+    in3D(scale = 0.01, { gain = 1, depthTest = true } = {}) {
+      this.mat.uniforms.uLinear.value = 1;
+      this.mat.uniforms.uGain.value = gain;
+      this.mat.uniforms.uFlip.value = 1;
+      this.mat.depthTest = depthTest;
+      const group = new THREE.Group();
+      group.scale.setScalar(scale);
+      group.add(this.mesh);
+      this.x = this.y = 0;
+      return group;
+    }
+
+    dispose() {
+      blocks.delete(this);
+      this.tex.dispose();
+      this.mat.dispose();
+      this.mesh.geometry.dispose();
+    }
+  }
+
+  return {
+    TextBlock,
+    block: (text, opts) => new TextBlock(text, opts),
+    blocks,
+    refresh() {
+      for (const b of blocks) {
+        b._ppu = 0;
+        b._raster();
+        if (b._fn || b.buf) b.animate(b._fn);
+      }
+    },
+  };
+}

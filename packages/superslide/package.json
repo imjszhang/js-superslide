@@ -1,0 +1,31 @@
+{
+  "name": "superslide",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "author": "imjszhang",
+  "description": "WebGL2/Three.js GPU presentation engine with instanced typography, cinematic post-processing, GPU transitions, procedural Web Audio, and headless verification hooks",
+  "keywords": [
+    "webgl2",
+    "threejs",
+    "presentation",
+    "slides",
+    "gpu"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imjszhang/js-superslide.git",
+    "directory": "packages/superslide"
+  },
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./transitions": "./src/transitions/index.js",
+    "./audio": "./src/audio/index.js",
+    "./recipes": "./src/recipes/index.js",
+    "./glsl": "./src/glsl.js"
+  },
+  "peerDependencies": {
+    "three": ">=0.170.0"
+  }
+}
