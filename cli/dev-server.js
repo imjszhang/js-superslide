@@ -87,6 +87,10 @@ export async function startDevServer(deckDir, { port = 4173, host = "127.0.0.1",
     server,
     port: addr.port,
     url: `http://${host}:${addr.port}`,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () =>
+      new Promise((resolve) => {
+        if (typeof server.closeAllConnections === "function") server.closeAllConnections();
+        server.close(resolve);
+      }),
   };
 }

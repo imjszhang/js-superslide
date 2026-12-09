@@ -5,6 +5,7 @@ decks/*
 !decks/showcase/
 !decks/motion-demo/
 !decks/launch-film/
+!decks/launch-film-viral/
 .superslide-cache/
 .superslide-verify/
 .DS_Store

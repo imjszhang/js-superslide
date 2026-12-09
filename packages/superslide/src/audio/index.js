@@ -298,6 +298,27 @@ export function createSynthAudio({
 }
 
 /**
+ * Fold stereo tail samples `[totalSamples, raw.length)` additively back into
+ * `[0, totalSamples)` modulo `totalSamples` for seamless circular audio loops.
+ */
+export function foldCircularStereo(rawL, rawR, totalSamples) {
+  const n = Math.max(1, Math.floor(totalSamples));
+  const outL = new Float32Array(n);
+  const outR = new Float32Array(n);
+  const copyLen = Math.min(n, rawL.length);
+  for (let i = 0; i < copyLen; i++) {
+    outL[i] = rawL[i];
+    outR[i] = rawR[i];
+  }
+  for (let i = n; i < rawL.length; i++) {
+    const dst = i % n;
+    outL[dst] += rawL[i];
+    outR[dst] += rawR[i];
+  }
+  return { L: outL, R: outR };
+}
+
+/**
  * Offline render of soundtrack + recorded SFX events into a stereo 16-bit PCM WAV Uint8Array.
  * Used in Chrome during `superslide export`.
  */
@@ -315,7 +336,10 @@ export async function renderAudioMix({
   maxPeak = 0.86,
 } = {}) {
   const totalSec = Math.max(0.5, duration);
-  const length = Math.ceil(totalSec * sr);
+  const totalSamples = Math.round(totalSec * sr);
+  const isLoop = Boolean(score?.loop);
+  const tailSec = isLoop ? Math.max(0.5, score?.loopTail ?? 2.5) : 0;
+  const length = isLoop ? Math.ceil((totalSec + tailSec) * sr) : totalSamples;
   const ac = new OfflineAudioContext(2, length, sr);
 
   const master = ac.createGain();
@@ -419,9 +443,13 @@ export async function renderAudioMix({
   }
 
   const rendered = await ac.startRendering();
-  const L = rendered.getChannelData(0);
-  const R = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : L;
-  return encodeWavStereo16(L, R, sr, maxPeak);
+  const rawL = rendered.getChannelData(0);
+  const rawR = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : rawL;
+  if (isLoop) {
+    const { L, R } = foldCircularStereo(rawL, rawR, totalSamples);
+    return encodeWavStereo16(L, R, sr, maxPeak);
+  }
+  return encodeWavStereo16(rawL, rawR, sr, maxPeak);
 }
 
 function encodeWavStereo16(left, right, sr, maxPeak = 0.86) {

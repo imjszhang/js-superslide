@@ -922,20 +922,22 @@ export async function createDeck({
             const slot = slots[cur];
             slot.s.q = quality;
             slot.step(stepDt);
-            const beatDef = slot.def.beats[slot.s.beat];
-            if (
-              slot.s._since[slot.s.beat] >
-              (beatDef.delay || 0) + beatDef.dur + (beatDef.hold ?? 3)
-            ) {
-              if (cur === slots.length - 1 && slot.s.beat === slot.s.n - 1) {
-                exportRec.done = true;
-              } else if (slot.s.beat < slot.s.n - 1) {
-                slot.s.beat++;
-                slot.s.dir = 1;
-                audio.emit("beat", { scene: slot.def.id, beat: slot.s.beat });
-                emit("move");
-              } else if (cur < slots.length - 1) {
-                startTransitionTo(cur + 1, { with: scenes[cur + 1].enterWith || "fade" });
+            if (!(cur === slots.length - 1 && slot.def.exactDuration > 0)) {
+              const beatDef = slot.def.beats[slot.s.beat];
+              if (
+                slot.s._since[slot.s.beat] >
+                (beatDef.delay || 0) + beatDef.dur + (beatDef.hold ?? 3)
+              ) {
+                if (cur === slots.length - 1 && slot.s.beat === slot.s.n - 1) {
+                  exportRec.done = true;
+                } else if (slot.s.beat < slot.s.n - 1) {
+                  slot.s.beat++;
+                  slot.s.dir = 1;
+                  audio.emit("beat", { scene: slot.def.id, beat: slot.s.beat });
+                  emit("move");
+                } else if (cur < slots.length - 1) {
+                  startTransitionTo(cur + 1, { with: scenes[cur + 1].enterWith || "fade" });
+                }
               }
             }
           }
@@ -945,7 +947,7 @@ export async function createDeck({
         const isStillHold = () => {
           if (trans || cur < 0) return false;
           const slot = slots[cur];
-          if (!slot || slot.def.stillBlur === true) return false;
+          if (!slot || slot.def.stillBlur === true || slot.def.exactDuration > 0) return false;
           const b = slot.s.beat;
           const beatDef = slot.def.beats[b];
           if (!beatDef) return false;
@@ -996,6 +998,11 @@ export async function createDeck({
           }
         }
 
+        const lastExact = cur === slots.length - 1 ? slots[cur]?.def?.exactDuration : 0;
+        if (lastExact > 0 && exportRec.t >= lastExact - dt * 1.5) {
+          exportRec.done = true;
+        }
+
         const activeIdx = trans ? trans.to : cur;
         return {
           done: exportRec.done,
@@ -1011,7 +1018,9 @@ export async function createDeck({
         if (!exportRec) throw new Error("No export recording available");
         audio._onHit = null;
         autoPlay = false;
-        const duration = Math.max(exportRec.t, 0.5);
+        const singleExact =
+          scenes.length === 1 && scenes[0].exactDuration > 0 ? scenes[0].exactDuration : 0;
+        const duration = singleExact || Math.max(exportRec.t, 0.5);
         exportWav = await renderAudioMix({
           pack: audio.pack,
           score: audio.score,

@@ -429,13 +429,19 @@ export function resolveCue(score, sceneId) {
 }
 
 function applyFadeEnvelope(param, t0, fadeIn, t1, fadeOut) {
-  const fi = Math.max(0.015, fadeIn);
-  param.setValueAtTime(0.0001, t0);
-  param.linearRampToValueAtTime(1, t0 + fi);
+  if (fadeIn <= 0) {
+    param.setValueAtTime(1, t0);
+  } else {
+    const fi = Math.max(0.015, fadeIn);
+    param.setValueAtTime(0.0001, t0);
+    param.linearRampToValueAtTime(1, t0 + fi);
+  }
   if (isFinite(t1)) {
-    const startOut = Math.max(t0 + fi, t1);
+    const startOut = Math.max(t0 + Math.max(0, fadeIn), t1);
     param.setValueAtTime(1, startOut);
-    param.linearRampToValueAtTime(0.0001, startOut + Math.max(0.05, fadeOut));
+    if (fadeOut > 0) {
+      param.linearRampToValueAtTime(0.0001, startOut + Math.max(0.05, fadeOut));
+    }
   }
 }
 
@@ -563,16 +569,22 @@ export function createMusicPlayer(getCtx, getBus, score) {
 export function renderScoreInto(ac, musicBus, score, timeline, duration) {
   if (score.continuous && timeline.length) {
     const cueName = score.continuousCue || "master";
-    const st = scheduleSegment(ac, musicBus, score, cueName, 0, Math.max(0.5, duration - 0.15), {
-      fadeIn: 0.03,
-      fadeOut: 1.2,
-    });
+    const isLoop = Boolean(score.loop);
+    const st = scheduleSegment(
+      ac,
+      musicBus,
+      score,
+      cueName,
+      0,
+      isLoop ? Infinity : Math.max(0.5, duration - 0.15),
+      isLoop ? { fadeIn: 0, fadeOut: 0 } : { fadeIn: 0.03, fadeOut: 1.2 }
+    );
     if (st) {
       // Track exact scene transitions along the unbroken bar clock (lookahead 0.08s aligns bar-edge cuts cleanly)
       let tIdx = 0;
       let sceneStartBar = 0;
       let curScene = timeline[0].scene;
-      scheduleBarsUntil(st, duration + 0.1, (bar, t) => {
+      scheduleBarsUntil(st, isLoop ? duration - 1e-4 : duration + 0.1, (bar, t) => {
         const probeT = t + 0.08;
         while (tIdx + 1 < timeline.length && timeline[tIdx + 1].t <= probeT) {
           tIdx++;
