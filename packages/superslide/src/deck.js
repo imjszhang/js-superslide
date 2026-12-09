@@ -861,11 +861,38 @@ export async function createDeck({
           done: false,
           timeline: [{ t: 0, scene: scenes[cur].id, beat: startBeat }],
           sfx: [],
+          transitions: [],
+          params: [],
         };
+        const lastParam = new Map();
         audio.quiet = !recordAudio;
         audio._onHit = recordAudio
           ? (name, opts) => {
               if (exportRec) exportRec.sfx.push({ t: exportRec.t, name, opts: opts || {} });
+            }
+          : null;
+        audio._onEmit = recordAudio
+          ? (event, payload = {}) => {
+              if (!exportRec || event !== "transition") return;
+              exportRec.transitions.push({
+                t: exportRec.t,
+                name: payload.name || "fade",
+                dur: payload.dur ?? 1.5,
+                reverse: !!payload.reverse,
+                from: payload.from,
+                to: payload.to,
+              });
+            }
+          : null;
+        audio._onParam = recordAudio
+          ? (name, value) => {
+              if (!exportRec || !name) return;
+              const val = Math.max(0, Math.min(1, +value || 0));
+              const prev = lastParam.get(name);
+              if (!prev || Math.abs(val - prev.val) >= 0.01 || exportRec.t - prev.t >= 0.05) {
+                lastParam.set(name, { t: exportRec.t, val });
+                exportRec.params.push({ t: exportRec.t, name, value: val });
+              }
             }
           : null;
         slots[cur].step(1e-4);
@@ -1017,6 +1044,8 @@ export async function createDeck({
       async prepareExportAudio() {
         if (!exportRec) throw new Error("No export recording available");
         audio._onHit = null;
+        audio._onEmit = null;
+        audio._onParam = null;
         autoPlay = false;
         const singleExact =
           scenes.length === 1 && scenes[0].exactDuration > 0 ? scenes[0].exactDuration : 0;
@@ -1026,6 +1055,8 @@ export async function createDeck({
           score: audio.score,
           timeline: exportRec.timeline,
           sfxEvents: exportRec.sfx,
+          transitionEvents: exportRec.transitions,
+          paramEvents: exportRec.params,
           duration,
           masterGain: audio.masterGain ?? 0.75,
           musicGain: audio.musicGain ?? 0.42,
@@ -1038,6 +1069,8 @@ export async function createDeck({
           bytes: exportWav.length,
           duration,
           sfxCount: exportRec.sfx.length,
+          transitionCount: exportRec.transitions.length,
+          paramCount: exportRec.params.length,
           timelineCount: exportRec.timeline.length,
           hasScore: !!audio.score,
         };

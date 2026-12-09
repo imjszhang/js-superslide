@@ -1,5 +1,5 @@
 /**
- * Built-in GPU Transition Library (all 10 transitions from SuperSlide).
+ * Built-in GPU Transition Library (13 transitions: 10 spatial + 3 carry).
  */
 
 import { fade } from "./fade.js";
