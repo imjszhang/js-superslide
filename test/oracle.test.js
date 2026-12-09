@@ -1,0 +1,140 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  analyzeDeckRhythm,
+  computeFrameEnergy,
+  buildEnergyMap,
+  analyzePcm16Stereo,
+  parseWavPcm16,
+  evaluateVideoOracle,
+} from "../cli/oracle.js";
+
+test("analyzeDeckRhythm warns on uniform all-fade decks and passes varied decks", () => {
+  const flatDeck = [
+    { id: "s1", enterWith: "fade", beats: [{ dur: 2, hold: 2 }] },
+    { id: "s2", enterWith: "fade", beats: [{ dur: 2, hold: 2 }] },
+    { id: "s3", enterWith: "fade", beats: [{ dur: 2, hold: 2 }] },
+    { id: "s4", enterWith: "fade", beats: [{ dur: 2, hold: 2 }] },
+  ];
+  const rFlat = analyzeDeckRhythm(flatDeck);
+  assert.equal(rFlat.status, "WARN");
+  assert.equal(rFlat.beatCv, 0);
+  assert.equal(rFlat.nonFadeRatio, 0);
+  assert.equal(rFlat.maxConsecutiveFades, 3);
+  assert.equal(rFlat.warnings.length, 2);
+
+  const dynamicDeck = [
+    { id: "s1", enterWith: "fade", beats: [{ dur: 0.8, hold: 0.4 }] },
+    { id: "s2", enterWith: "line", beats: [{ dur: 1.5, hold: 3.2 }] },
+    { id: "s3", enterWith: "portal-in", beats: [{ dur: 1.0, hold: 0.6 }, { dur: 2.2, hold: 4.0 }] },
+    { id: "s4", enterWith: "fold", beats: [{ dur: 1.4, hold: 2.8 }] },
+  ];
+  const rDyn = analyzeDeckRhythm(dynamicDeck);
+  assert.equal(rDyn.status, "PASS");
+  assert.ok(rDyn.beatCv >= 0.25);
+  assert.equal(rDyn.nonFadeRatio, 1);
+  assert.equal(rDyn.warnings.length, 0);
+});
+
+test("computeFrameEnergy and buildEnergyMap measure stillness and bursts accurately", () => {
+  const diffs = [];
+  // 45 still frames (1.5s @ 30fps)
+  for (let i = 0; i < 45; i++) diffs.push(0.1);
+  // Rapid motion burst
+  diffs.push(12, 2, 14, 1, 11);
+  // 10 moderate frames
+  for (let i = 0; i < 10; i++) diffs.push(3.0);
+
+  const energy = computeFrameEnergy(diffs, 30);
+  assert.equal(energy.frameCount, 61);
+  assert.equal(energy.stillRatio, 0.75);
+  assert.equal(energy.longestQuietSec, 1.5);
+  assert.equal(energy.peakDiff, 14);
+  assert.equal(energy.bursts.length, 1);
+  assert.equal(energy.bursts[0], 1.5);
+
+  const map = buildEnergyMap(diffs, 30);
+  assert.ok(map.includes("0.0s |"));
+  assert.ok(map.length > 10);
+});
+
+test("analyzePcm16Stereo detects clean headroom, clipping, and silence", () => {
+  const sr = 8000;
+  const frames = 4000;
+
+  const clean = new Int16Array(frames * 2);
+  for (let i = 0; i < frames; i++) {
+    const v = Math.round(0.7 * 32767 * Math.sin(i * 0.1));
+    clean[i * 2] = v;
+    clean[i * 2 + 1] = -v;
+  }
+  const aClean = analyzePcm16Stereo(clean, sr, { maxPeakDb: -1.3 });
+  assert.equal(aClean.passed, true);
+  assert.equal(aClean.clippedSamples, 0);
+  assert.ok(aClean.peakDb < -2.9 && aClean.peakDb > -3.3, `got ${aClean.peakDb}`);
+
+  const clipped = new Int16Array(clean);
+  clipped[10] = 32767;
+  clipped[11] = -32768;
+  const aClip = analyzePcm16Stereo(clipped, sr, { maxPeakDb: -1.3 });
+  assert.equal(aClip.passed, false);
+  assert.equal(aClip.clippedSamples, 2);
+
+  const silent = new Int16Array(frames * 2);
+  const aSilent = analyzePcm16Stereo(silent, sr);
+  assert.equal(aSilent.quietRatio, 1);
+});
+
+test("parseWavPcm16 decodes standard stereo 16-bit WAV buffers", () => {
+  const samples = [1000, -1000, 2500, -2500];
+  const dataBytes = samples.length * 2;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVE", 8, "ascii");
+  buf.write("fmt ", 12, "ascii");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(2, 22);
+  buf.writeUInt32LE(48000, 24);
+  buf.writeUInt32LE(48000 * 4, 28);
+  buf.writeUInt16LE(4, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(dataBytes, 40);
+  samples.forEach((s, i) => buf.writeInt16LE(s, 44 + i * 2));
+
+  const parsed = parseWavPcm16(buf);
+  assert.equal(parsed.channels, 2);
+  assert.equal(parsed.sampleRate, 48000);
+  assert.deepEqual(Array.from(parsed.samples), samples);
+});
+
+test("evaluateVideoOracle flags clipped audio as FAIL and high-motion unblurred render as WARN", () => {
+  const diffs = [...Array(30).fill(0.1), 15, 12, 14, ...Array(30).fill(0.2)];
+
+  const ok = evaluateVideoOracle({
+    videoPath: "ok.mp4",
+    fps: 30,
+    diffs,
+    audio: { peakDb: -2.8, clippedSamples: 0, rmsDb: -20, quietRatio: 0.2 },
+    renderMeta: { shutterDeg: 180, samples: 6, gpu: true, adaptive: true, fastStillFrames: 30, frames: 64 },
+  });
+  assert.equal(ok.passed, true);
+  assert.ok(ok.legs.every((l) => l.status === "PASS"));
+
+  const badAudio = evaluateVideoOracle({
+    videoPath: "clip.mp4",
+    fps: 30,
+    diffs,
+    audio: { peakDb: 0, clippedSamples: 12, rmsDb: -6, quietRatio: 0 },
+    renderMeta: { shutterDeg: 0, samples: 1, gpu: false },
+  });
+  assert.equal(badAudio.passed, false);
+  assert.equal(badAudio.legs.find((l) => l.name === "audio").status, "FAIL");
+  assert.equal(badAudio.legs.find((l) => l.name === "shutter").status, "WARN");
+
+  const silent = evaluateVideoOracle({ videoPath: "silent.mp4", fps: 30, diffs, audio: null });
+  assert.equal(silent.passed, true);
+  assert.equal(silent.legs.find((l) => l.name === "audio").status, "SKIP");
+});

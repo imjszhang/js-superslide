@@ -11,6 +11,7 @@
 
 import * as THREE from "three";
 import { clamp, damp, ease } from "./math.js";
+import { planShutterSteps } from "./motion.js";
 import { createGfx } from "./gfx.js";
 import {
   createFontRegistry,
@@ -295,6 +296,7 @@ export async function createDeck({
     valign: "middle",
     color: "#ffffff",
   });
+  hudLabel._isHud = true;
   hudOverlay.add(hudLabel);
   let lastHudText = "";
   let hudAnim = 1;
@@ -507,8 +509,16 @@ export async function createDeck({
     });
   }
 
-  function draw() {
-    if (cur < 0) return;
+  function isHudVisible() {
+    if (hud === false) return false;
+    const active = trans && trans.p > 0.5 ? slots[trans.to] : slots[cur];
+    if (!active || !active.ready || active.def.hud === false) return false;
+    return Boolean(resolveHud(active).txt);
+  }
+
+  function renderFrame() {
+    if (cur < 0) return null;
+    type.beginFrame();
     let finalTarget = rtA;
     if (trans) {
       const fromSlot = slots[trans.from];
@@ -534,7 +544,12 @@ export async function createDeck({
       slots[cur].render(rtA);
     }
     renderHud(finalTarget);
-    gfx.present(finalTarget, elapsed, black);
+    return finalTarget;
+  }
+
+  function draw() {
+    const finalTarget = renderFrame();
+    if (finalTarget) gfx.present(finalTarget, elapsed, black);
   }
 
   // Adaptive quality monitor
@@ -856,58 +871,128 @@ export async function createDeck({
         return { scenes: slots.length, startScene: scenes[cur].id };
       },
 
-      stepExport(dt = 1 / 30) {
+      auditFrame(opts = {}) {
+        return type.inspect({
+          baseW: baseWidth,
+          baseH: baseHeight,
+          hudActive: isHudVisible(),
+          ...opts,
+        });
+      },
+
+      rendererInfo() {
+        return gfx.rendererInfo();
+      },
+
+      stepExport(dt = 1 / 30, { shutter = 0, samples = 1, adaptive = true } = {}) {
         if (!exportRec) throw new Error("Call prepareExport() before stepExport()");
         if (exportRec.done) {
-          return { done: true, t: exportRec.t, scene: scenes[cur].id, beat: slots[cur].s.beat };
+          return {
+            done: true,
+            t: exportRec.t,
+            scene: scenes[cur].id,
+            beat: slots[cur].s.beat,
+            samplesUsed: 0,
+            fastStill: false,
+          };
         }
-        elapsed += dt;
-        black += (blackTarget - black) * damp(6, dt);
 
-        if (trans) {
-          trans.t += dt * trans.speed;
-          trans.p = clamp(trans.t / Math.max(1e-4, trans.dur));
-          const fromSlot = slots[trans.from];
-          const toSlot = slots[trans.to];
-          const prog = trans.reverse ? 1 - trans.p : trans.p;
-          const outSlot = trans.reverse ? toSlot : fromSlot;
-          const inSlot = trans.reverse ? fromSlot : toSlot;
-          outSlot.s.exit = trans.linked ? prog : 0;
-          inSlot.s.enter = trans.linked ? prog : 1;
-          fromSlot.s.q = toSlot.s.q = quality;
-          fromSlot.step(dt);
-          toSlot.step(dt);
-          if (trans.p >= 1) finishTransition();
-        } else {
-          const slot = slots[cur];
-          slot.s.q = quality;
-          slot.step(dt);
-          const beatDef = slot.def.beats[slot.s.beat];
-          if (
-            slot.s._since[slot.s.beat] >
-            (beatDef.delay || 0) + beatDef.dur + (beatDef.hold ?? 3)
-          ) {
-            if (cur === slots.length - 1 && slot.s.beat === slot.s.n - 1) {
-              exportRec.done = true;
-            } else if (slot.s.beat < slot.s.n - 1) {
-              slot.s.beat++;
-              slot.s.dir = 1;
-              audio.emit("beat", { scene: slot.def.id, beat: slot.s.beat });
-              emit("move");
-            } else if (cur < slots.length - 1) {
-              startTransitionTo(cur + 1, { with: scenes[cur + 1].enterWith || "fade" });
+        const advanceExport = (stepDt) => {
+          if (exportRec.done || stepDt <= 0) return;
+          elapsed += stepDt;
+          black += (blackTarget - black) * damp(6, stepDt);
+
+          if (trans) {
+            trans.t += stepDt * trans.speed;
+            trans.p = clamp(trans.t / Math.max(1e-4, trans.dur));
+            const fromSlot = slots[trans.from];
+            const toSlot = slots[trans.to];
+            const prog = trans.reverse ? 1 - trans.p : trans.p;
+            const outSlot = trans.reverse ? toSlot : fromSlot;
+            const inSlot = trans.reverse ? fromSlot : toSlot;
+            outSlot.s.exit = trans.linked ? prog : 0;
+            inSlot.s.enter = trans.linked ? prog : 1;
+            fromSlot.s.q = toSlot.s.q = quality;
+            fromSlot.step(stepDt);
+            toSlot.step(stepDt);
+            if (trans.p >= 1) finishTransition();
+          } else {
+            const slot = slots[cur];
+            slot.s.q = quality;
+            slot.step(stepDt);
+            const beatDef = slot.def.beats[slot.s.beat];
+            if (
+              slot.s._since[slot.s.beat] >
+              (beatDef.delay || 0) + beatDef.dur + (beatDef.hold ?? 3)
+            ) {
+              if (cur === slots.length - 1 && slot.s.beat === slot.s.n - 1) {
+                exportRec.done = true;
+              } else if (slot.s.beat < slot.s.n - 1) {
+                slot.s.beat++;
+                slot.s.dir = 1;
+                audio.emit("beat", { scene: slot.def.id, beat: slot.s.beat });
+                emit("move");
+              } else if (cur < slots.length - 1) {
+                startTransitionTo(cur + 1, { with: scenes[cur + 1].enterWith || "fade" });
+              }
             }
+          }
+          exportRec.t += stepDt;
+        };
+
+        const isStillHold = () => {
+          if (trans || cur < 0) return false;
+          const slot = slots[cur];
+          if (!slot || slot.def.stillBlur === true) return false;
+          const b = slot.s.beat;
+          const beatDef = slot.def.beats[b];
+          if (!beatDef) return false;
+          for (let i = 0; i <= b; i++) {
+            if (slot.s.p[i] < 1) return false;
+          }
+          const settledAfter = (beatDef.delay || 0) + beatDef.dur + 0.6;
+          return slot.s._since[b] > settledAfter;
+        };
+
+        const wantBlur = shutter > 0 && samples > 1;
+        const fastStill = Boolean(wantBlur && adaptive && isStillHold());
+        const plan = planShutterSteps(dt, {
+          shutter: wantBlur ? shutter : 0,
+          samples: fastStill ? 1 : samples,
+        });
+
+        let samplesUsed = 0;
+        if (plan.samples === 1) {
+          advanceExport(dt);
+          draw();
+          samplesUsed = 1;
+        } else {
+          gfx.shutterBegin();
+          for (let i = 0; i < plan.subSteps.length; i++) {
+            advanceExport(plan.subSteps[i]);
+            const frameRt = renderFrame();
+            if (frameRt) {
+              gfx.shutterAccum(frameRt);
+              samplesUsed++;
+            }
+          }
+          if (samplesUsed > 0) {
+            gfx.shutterResolve(rtOut, 1 / samplesUsed);
+            gfx.present(rtOut, elapsed, black);
+          }
+          if (plan.gap > 1e-9 && !exportRec.done) {
+            advanceExport(plan.gap);
           }
         }
 
-        exportRec.t += dt;
-        draw();
         const activeIdx = trans ? trans.to : cur;
         return {
           done: exportRec.done,
           t: exportRec.t,
           scene: scenes[activeIdx].id,
           beat: slots[activeIdx].s.beat,
+          samplesUsed,
+          fastStill,
         };
       },
 

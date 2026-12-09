@@ -359,5 +359,73 @@ export function createGfx(canvas, { headless = false } = {}) {
     presentPass.render(null);
   };
 
+  // Lazy linear-light GPU shutter accumulator for offline motion-blur export
+  let shutterRt = null;
+  let shutterAccumPass = null;
+  let shutterResolvePass = null;
+
+  function ensureShutter() {
+    if (shutterRt) return;
+    const prevOwner = gfx.owner;
+    gfx.owner = null;
+    shutterRt = gfx.target({ type: THREE.HalfFloatType });
+    gfx.owner = prevOwner;
+
+    shutterAccumPass = gfx.pass(
+      GLSL_COLOR +
+        `uniform sampler2D tA;
+        void main(){
+          vec3 c = clamp(texture(tA, vUv).rgb, 0., 1.);
+          o = vec4(toLin(c), 1.);
+        }`,
+      { tA: null },
+      { blending: THREE.CustomBlending, transparent: true }
+    );
+    shutterAccumPass.material.blendSrc = THREE.OneFactor;
+    shutterAccumPass.material.blendDst = THREE.OneFactor;
+    shutterAccumPass.material.blendEquation = THREE.AddEquation;
+    shutterAccumPass.material.blendSrcAlpha = THREE.OneFactor;
+    shutterAccumPass.material.blendDstAlpha = THREE.OneFactor;
+
+    shutterResolvePass = gfx.pass(
+      GLSL_COLOR +
+        `uniform sampler2D tA;
+        uniform float uScale;
+        void main(){
+          vec3 lin = max(texture(tA, vUv).rgb * uScale, 0.);
+          o = vec4(clamp(toSrgb(lin), 0., 1.), 1.);
+        }`,
+      { tA: null, uScale: 1 }
+    );
+  }
+
+  gfx.shutterBegin = () => {
+    ensureShutter();
+    renderer.setRenderTarget(shutterRt);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, false, false);
+  };
+
+  gfx.shutterAccum = (src) => {
+    if (!shutterRt) ensureShutter();
+    shutterAccumPass.u.tA.value = src.texture || src;
+    shutterAccumPass.render(shutterRt);
+  };
+
+  gfx.shutterResolve = (out, scale = 1) => {
+    if (!shutterRt) return;
+    shutterResolvePass.u.tA.value = shutterRt.texture;
+    shutterResolvePass.u.uScale.value = scale;
+    shutterResolvePass.render(out);
+  };
+
+  gfx.rendererInfo = () => {
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    return {
+      renderer: ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER)),
+      vendor: ext ? String(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL)) : String(gl.getParameter(gl.VENDOR)),
+    };
+  };
+
   return gfx;
 }

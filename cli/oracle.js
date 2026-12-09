@@ -1,0 +1,617 @@
+/**
+ * Zero-dependency Quality Oracle for SuperSlide.
+ *
+ * Pure analyzers (unit-testable without ffmpeg/Chrome):
+ * - analyzeDeckRhythm(scenesMeta)
+ * - computeFrameEnergy(diffs, fps, opts)
+ * - buildEnergyMap(diffs, fps, opts)
+ * - createPcm16Analyzer(sampleRate, opts) / analyzePcm16Stereo(samples, sampleRate, opts)
+ * - parseWavPcm16(buffer)
+ * - evaluateVideoOracle({ videoPath, fps, diffs, audio, renderMeta, ... })
+ *
+ * End-to-end CLI entrypoint:
+ * - runVerifyVideo(videoPath, opts)
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { spawn, execFileSync } from "node:child_process";
+
+const ENERGY_GLYPHS = " .:-=+*#%@";
+
+export function findFfmpegBinary() {
+  const candidates = [
+    process.env.FFMPEG_PATH,
+    "/opt/homebrew/bin/ffmpeg",
+    "/Users/jszhang/homebrew/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "/usr/bin/ffmpeg",
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  try {
+    const resolved = execFileSync("which", ["ffmpeg"], { encoding: "utf8" }).trim();
+    if (resolved && fs.existsSync(resolved)) return resolved;
+  } catch {}
+  throw new Error(
+    "ffmpeg binary not found. Install ffmpeg or set FFMPEG_PATH environment variable."
+  );
+}
+
+function findFfprobeBinary(ffmpegBin) {
+  const sibling = path.join(path.dirname(ffmpegBin), "ffprobe");
+  if (fs.existsSync(sibling)) return sibling;
+  try {
+    const resolved = execFileSync("which", ["ffprobe"], { encoding: "utf8" }).trim();
+    if (resolved && fs.existsSync(resolved)) return resolved;
+  } catch {}
+  return null;
+}
+
+function coeffVar(values) {
+  if (!values || values.length < 2) return null;
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  if (mean <= 1e-9) return 0;
+  const variance = values.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / values.length;
+  return Math.sqrt(variance) / mean;
+}
+
+/**
+ * Static deck rhythm and transition variety analysis.
+ * Flags uniform beat durations (slideshow cadence) and all-fade decks as advisory WARNs.
+ */
+export function analyzeDeckRhythm(scenesMeta = []) {
+  const beatDurations = [];
+  const sceneDurations = [];
+  const transitionCounts = {};
+  let nonFadeCount = 0;
+  let maxConsecutiveFades = 0;
+  let fadeStreak = 0;
+
+  for (let i = 0; i < scenesMeta.length; i++) {
+    const sc = scenesMeta[i];
+    const beats = Array.isArray(sc.beats) ? sc.beats : [];
+    let sceneTotal = 0;
+    for (const b of beats) {
+      const dur = Number(b.delay || 0) + Number(b.dur || 0) + Number(b.hold ?? 2);
+      const rounded = Number(dur.toFixed(2));
+      beatDurations.push(rounded);
+      sceneTotal += dur;
+    }
+    sceneDurations.push(Number(sceneTotal.toFixed(2)));
+
+    if (i > 0) {
+      const tr = sc.enterWith || "fade";
+      transitionCounts[tr] = (transitionCounts[tr] || 0) + 1;
+      if (tr === "fade") {
+        fadeStreak++;
+        if (fadeStreak > maxConsecutiveFades) maxConsecutiveFades = fadeStreak;
+      } else {
+        fadeStreak = 0;
+        nonFadeCount++;
+      }
+    }
+  }
+
+  const transTotal = Math.max(0, scenesMeta.length - 1);
+  const nonFadeRatio = transTotal > 0 ? Number((nonFadeCount / transTotal).toFixed(3)) : 1;
+  const rawBeatCv = coeffVar(beatDurations);
+  const rawSceneCv = coeffVar(sceneDurations);
+  const beatCv = rawBeatCv === null ? null : Number(rawBeatCv.toFixed(3));
+  const sceneCv = rawSceneCv === null ? null : Number(rawSceneCv.toFixed(3));
+
+  const warnings = [];
+  if (beatDurations.length >= 4 && beatCv !== null && beatCv < 0.25) {
+    warnings.push(
+      `Uniform beat cadence (CV=${beatCv.toFixed(2)} < 0.25) — vary beat durations and holds for stronger pacing.`
+    );
+  }
+  if (scenesMeta.length >= 4 && nonFadeRatio === 0) {
+    warnings.push("All scene transitions use 'fade' — consider spatial carry transitions.");
+  }
+
+  return {
+    status: warnings.length ? "WARN" : "PASS",
+    beatCount: beatDurations.length,
+    beatDurations,
+    beatCv,
+    sceneDurations,
+    sceneCv,
+    transitionCounts,
+    nonFadeRatio,
+    maxConsecutiveFades,
+    warnings,
+  };
+}
+
+/**
+ * Render a compact ASCII luminance frame-difference energy map.
+ */
+export function buildEnergyMap(diffs, fps = 30, { binsPerSec = 4, rowSec = 8, scaleMax = 18 } = {}) {
+  if (!diffs || diffs.length === 0) return "(no frame transitions)";
+  const step = Math.max(1, Math.round(fps / binsPerSec));
+  const bins = [];
+  for (let i = 0; i < diffs.length; i += step) {
+    let sum = 0;
+    let cnt = 0;
+    const end = Math.min(diffs.length, i + step);
+    for (let j = i; j < end; j++) {
+      sum += diffs[j];
+      cnt++;
+    }
+    const avg = cnt ? sum / cnt : 0;
+    const norm = Math.max(0, Math.min(1, avg / scaleMax));
+    const idx = Math.min(ENERGY_GLYPHS.length - 1, Math.round(norm * (ENERGY_GLYPHS.length - 1)));
+    bins.push(ENERGY_GLYPHS[idx]);
+  }
+  const cols = Math.max(1, Math.round(rowSec * binsPerSec));
+  const lines = [];
+  for (let i = 0; i < bins.length; i += cols) {
+    const t0 = (i / binsPerSec).toFixed(1).padStart(5, " ");
+    lines.push(`${t0}s |${bins.slice(i, i + cols).join("")}|`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Compute stillness, longest reading hold, mean/peak motion, and rapid-burst timestamps
+ * from per-frame mean absolute luminance differences (0..255 scale).
+ */
+export function computeFrameEnergy(
+  diffs,
+  fps = 30,
+  { stillThreshold = 0.5, burstThreshold = 8, burstWindowSec = 1.5, burstMinCount = 3 } = {}
+) {
+  const n = diffs ? diffs.length : 0;
+  const safeFps = Math.max(1, fps);
+  if (n === 0) {
+    return {
+      frameCount: 1,
+      durationSec: Number((1 / safeFps).toFixed(2)),
+      stillRatio: 1,
+      longestQuietSec: Number((1 / safeFps).toFixed(2)),
+      meanDiff: 0,
+      peakDiff: 0,
+      bursts: [],
+    };
+  }
+
+  let stillCount = 0;
+  let curQuiet = 0;
+  let maxQuiet = 0;
+  let sum = 0;
+  let peak = 0;
+  const bigFrames = [];
+
+  for (let i = 0; i < n; i++) {
+    const d = Number.isFinite(diffs[i]) ? Math.max(0, diffs[i]) : 0;
+    sum += d;
+    if (d > peak) peak = d;
+    if (d < stillThreshold) {
+      stillCount++;
+      curQuiet++;
+      if (curQuiet > maxQuiet) maxQuiet = curQuiet;
+    } else {
+      curQuiet = 0;
+    }
+    if (d > burstThreshold) bigFrames.push(i);
+  }
+
+  const winFrames = Math.max(1, Math.round(burstWindowSec * safeFps));
+  const bursts = [];
+  let left = 0;
+  for (let right = 0; right < bigFrames.length; right++) {
+    while (bigFrames[right] - bigFrames[left] > winFrames) left++;
+    if (right - left + 1 >= burstMinCount) {
+      const startSec = Number((bigFrames[left] / safeFps).toFixed(2));
+      if (!bursts.length || startSec - bursts[bursts.length - 1] >= burstWindowSec) {
+        bursts.push(startSec);
+      }
+    }
+  }
+
+  return {
+    frameCount: n + 1,
+    durationSec: Number(((n + 1) / safeFps).toFixed(2)),
+    stillRatio: Number((stillCount / n).toFixed(3)),
+    longestQuietSec: Number((maxQuiet / safeFps).toFixed(2)),
+    meanDiff: Number((sum / n).toFixed(3)),
+    peakDiff: Number(peak.toFixed(3)),
+    bursts,
+  };
+}
+
+/**
+ * Streaming stereo 16-bit signed PCM audio metrics collector (constant memory).
+ */
+export function createPcm16Analyzer(
+  sampleRate = 48000,
+  { maxPeakDb = -1.3, quietDb = -40, windowSec = 1 / 12 } = {}
+) {
+  const sr = Math.max(1, sampleRate);
+  const winFrames = Math.max(1, Math.round(sr * windowSec));
+  let sampleFrames = 0;
+  let maxAbs = 0;
+  let clippedSamples = 0;
+  let sumSqL = 0;
+  let sumSqR = 0;
+  let winSq = 0;
+  let winCount = 0;
+  let totalWindows = 0;
+  let quietWindows = 0;
+
+  return {
+    pushStereoSample(lInt16, rInt16) {
+      const l = lInt16 / 32768;
+      const r = rInt16 / 32768;
+      const al = Math.abs(l);
+      const ar = Math.abs(r);
+      if (al > maxAbs) maxAbs = al;
+      if (ar > maxAbs) maxAbs = ar;
+      if (al >= 0.999) clippedSamples++;
+      if (ar >= 0.999) clippedSamples++;
+      sumSqL += l * l;
+      sumSqR += r * r;
+      winSq += 0.5 * (l * l + r * r);
+      winCount++;
+      sampleFrames++;
+      if (winCount >= winFrames) {
+        const rmsDb = 20 * Math.log10(Math.sqrt(winSq / winCount) + 1e-12);
+        if (rmsDb < quietDb) quietWindows++;
+        totalWindows++;
+        winSq = 0;
+        winCount = 0;
+      }
+    },
+    finish() {
+      if (sampleFrames === 0) return null;
+      if (winCount > 0 && totalWindows === 0) {
+        const rmsDb = 20 * Math.log10(Math.sqrt(winSq / winCount) + 1e-12);
+        if (rmsDb < quietDb) quietWindows++;
+        totalWindows++;
+      }
+      const peakDb = Number((20 * Math.log10(maxAbs + 1e-12)).toFixed(2));
+      const rmsLDb = Number((20 * Math.log10(Math.sqrt(sumSqL / sampleFrames) + 1e-12)).toFixed(2));
+      const rmsRDb = Number((20 * Math.log10(Math.sqrt(sumSqR / sampleFrames) + 1e-12)).toFixed(2));
+      const rmsDb = Number(
+        (20 * Math.log10(Math.sqrt((sumSqL + sumSqR) / (2 * sampleFrames)) + 1e-12)).toFixed(2)
+      );
+      const quietRatio = totalWindows > 0 ? Number((quietWindows / totalWindows).toFixed(3)) : 0;
+      const passed = clippedSamples === 0 && peakDb <= maxPeakDb && Number.isFinite(peakDb);
+      return {
+        passed,
+        sampleRate: sr,
+        sampleFrames,
+        durationSec: Number((sampleFrames / sr).toFixed(2)),
+        maxAbs: Number(maxAbs.toFixed(4)),
+        peakDb,
+        maxPeakDb,
+        clippedSamples,
+        rmsLDb,
+        rmsRDb,
+        rmsDb,
+        quietRatio,
+      };
+    },
+  };
+}
+
+/**
+ * Analyze an interleaved stereo Int16Array synchronously.
+ */
+export function analyzePcm16Stereo(samplesInt16, sampleRate = 48000, opts = {}) {
+  const analyzer = createPcm16Analyzer(sampleRate, opts);
+  for (let i = 0; i + 1 < samplesInt16.length; i += 2) {
+    analyzer.pushStereoSample(samplesInt16[i], samplesInt16[i + 1]);
+  }
+  return analyzer.finish();
+}
+
+/**
+ * Parse a standard PCM 16-bit WAV Uint8Array/Buffer into `{ channels, sampleRate, samples }`.
+ */
+export function parseWavPcm16(bytes) {
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
+    throw new Error("Invalid WAV header");
+  }
+  let channels = 2;
+  let sampleRate = 48000;
+  let bitsPerSample = 16;
+  let dataStart = -1;
+  let dataSize = 0;
+  let off = 12;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString("ascii", off, off + 4);
+    const sz = buf.readUInt32LE(off + 4);
+    if (id === "fmt " && off + 24 <= buf.length) {
+      channels = buf.readUInt16LE(off + 10);
+      sampleRate = buf.readUInt32LE(off + 12);
+      bitsPerSample = buf.readUInt16LE(off + 22);
+    } else if (id === "data") {
+      dataStart = off + 8;
+      dataSize = Math.min(sz, buf.length - dataStart);
+      break;
+    }
+    off += 8 + sz + (sz % 2);
+  }
+  if (dataStart < 0) throw new Error("WAV data chunk not found");
+  if (bitsPerSample !== 16) throw new Error(`Unsupported WAV bit depth: ${bitsPerSample}`);
+  const sampleCount = Math.floor(dataSize / 2);
+  const samples = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    samples[i] = buf.readInt16LE(dataStart + i * 2);
+  }
+  return { channels, sampleRate, samples };
+}
+
+export function renderMetaPathFor(videoPath) {
+  const abs = path.resolve(videoPath);
+  const ext = path.extname(abs);
+  return ext ? `${abs.slice(0, -ext.length)}.render.json` : `${abs}.render.json`;
+}
+
+export function readRenderMeta(videoPath) {
+  const p = renderMetaPathFor(videoPath);
+  if (!fs.existsSync(p)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Combine video energy metrics, audio headroom stats, and optional `.render.json` metadata
+ * into a structured Oracle verdict. Only FAIL legs fail `passed`.
+ */
+export function evaluateVideoOracle({
+  videoPath = "",
+  fps = 30,
+  diffs = [],
+  audio = null,
+  renderMeta = null,
+  maxPeakDb = -1.3,
+  minStillRatio = 0.1,
+  minQuietSec = 0.6,
+} = {}) {
+  const energy = computeFrameEnergy(diffs, fps);
+  const energyMap = buildEnergyMap(diffs, fps);
+  const legs = [];
+
+  const restOk = energy.stillRatio >= minStillRatio && energy.longestQuietSec >= minQuietSec;
+  legs.push({
+    name: "rest",
+    status: restOk ? "PASS" : "WARN",
+    detail: `still ${(energy.stillRatio * 100).toFixed(1)}% · longest quiet ${energy.longestQuietSec.toFixed(2)}s (target >= ${(minStillRatio * 100).toFixed(0)}%, >= ${minQuietSec}s)`,
+  });
+
+  if (audio) {
+    const peakOk = audio.peakDb <= maxPeakDb && Number.isFinite(audio.peakDb);
+    const clipOk = audio.clippedSamples === 0;
+    legs.push({
+      name: "audio",
+      status: peakOk && clipOk ? "PASS" : "FAIL",
+      detail: `peak ${audio.peakDb.toFixed(2)} dBFS (limit <= ${maxPeakDb} dBFS) · clipped ${audio.clippedSamples} · rms ${audio.rmsDb.toFixed(2)} dBFS · quiet ${(audio.quietRatio * 100).toFixed(1)}%`,
+    });
+  } else {
+    legs.push({
+      name: "audio",
+      status: "SKIP",
+      detail: "no audio track detected",
+    });
+  }
+
+  if (renderMeta) {
+    const shutterDeg = Number(renderMeta.shutterDeg ?? 0);
+    const samples = Number(renderMeta.samples ?? 1);
+    const warnNoBlur = (shutterDeg <= 0 || samples <= 1) && energy.peakDiff > 10;
+    legs.push({
+      name: "shutter",
+      status: warnNoBlur ? "WARN" : "PASS",
+      detail: warnNoBlur
+        ? `shutter off (${shutterDeg}°, ${samples} sample) while peak frame diff is ${energy.peakDiff.toFixed(2)} (> 10)`
+        : `shutter ${shutterDeg}° · ${samples} samples · gl=${renderMeta.gpu ? "gpu" : "auto"}${renderMeta.adaptive ? ` · fastStill ${renderMeta.fastStillFrames ?? 0}/${renderMeta.frames ?? "?"}` : ""}`,
+    });
+  } else {
+    legs.push({
+      name: "shutter",
+      status: "SKIP",
+      detail: "no .render.json sidecar found",
+    });
+  }
+
+  const passed = legs.every((l) => l.status !== "FAIL");
+  return {
+    videoPath,
+    fps,
+    passed,
+    legs,
+    energy,
+    energyMap,
+    audio,
+    renderMeta,
+  };
+}
+
+function probeVideoFps(ffmpegBin, videoPath, renderMeta) {
+  if (renderMeta && Number(renderMeta.fps) > 0) return Number(renderMeta.fps);
+  const ffprobeBin = findFfprobeBinary(ffmpegBin);
+  if (ffprobeBin) {
+    try {
+      const out = execFileSync(
+        ffprobeBin,
+        [
+          "-v",
+          "error",
+          "-select_streams",
+          "v:0",
+          "-show_entries",
+          "stream=r_frame_rate",
+          "-of",
+          "csv=p=0",
+          videoPath,
+        ],
+        { encoding: "utf8" }
+      ).trim();
+      const [numStr, denStr] = out.split("/");
+      const val = Number(numStr) / Number(denStr || 1);
+      if (Number.isFinite(val) && val > 0) return Number(val.toFixed(3));
+    } catch {}
+  }
+  return 30;
+}
+
+function streamVideoFrameDiffs(ffmpegBin, videoPath, width = 320, height = 180) {
+  return new Promise((resolve, reject) => {
+    const frameBytes = width * height;
+    let prev = Buffer.allocUnsafe(frameBytes);
+    let cur = Buffer.allocUnsafe(frameBytes);
+    let filled = 0;
+    let hasPrev = false;
+    const diffs = [];
+    let stderr = "";
+
+    const proc = spawn(
+      ffmpegBin,
+      [
+        "-v",
+        "error",
+        "-i",
+        videoPath,
+        "-an",
+        "-vf",
+        `scale=${width}:${height},format=gray`,
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+
+    proc.stdout.on("data", (chunk) => {
+      let off = 0;
+      while (off < chunk.length) {
+        const take = Math.min(frameBytes - filled, chunk.length - off);
+        chunk.copy(cur, filled, off, off + take);
+        filled += take;
+        off += take;
+        if (filled === frameBytes) {
+          if (hasPrev) {
+            let sum = 0;
+            for (let i = 0; i < frameBytes; i++) {
+              sum += Math.abs(cur[i] - prev[i]);
+            }
+            diffs.push(sum / frameBytes);
+          }
+          const swap = prev;
+          prev = cur;
+          cur = swap;
+          filled = 0;
+          hasPrev = true;
+        }
+      }
+    });
+
+    proc.stderr.on("data", (d) => (stderr += d.toString()));
+    proc.on("error", reject);
+    proc.on("close", (code) => {
+      if (code === 0) resolve(diffs);
+      else reject(new Error(`ffmpeg frame decode failed (${code}):\n${stderr.slice(-1000)}`));
+    });
+  });
+}
+
+function streamVideoAudioStats(ffmpegBin, videoPath, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const sr = 48000;
+    const analyzer = createPcm16Analyzer(sr, opts);
+    let tail = Buffer.alloc(0);
+    let stderr = "";
+
+    const proc = spawn(
+      ffmpegBin,
+      ["-v", "error", "-i", videoPath, "-vn", "-ac", "2", "-ar", String(sr), "-f", "s16le", "pipe:1"],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+
+    proc.stdout.on("data", (chunk) => {
+      const data = tail.length ? Buffer.concat([tail, chunk]) : chunk;
+      const aligned = data.length - (data.length % 4);
+      for (let i = 0; i < aligned; i += 4) {
+        analyzer.pushStereoSample(data.readInt16LE(i), data.readInt16LE(i + 2));
+      }
+      tail = aligned < data.length ? data.subarray(aligned) : Buffer.alloc(0);
+    });
+
+    proc.stderr.on("data", (d) => (stderr += d.toString()));
+    proc.on("error", reject);
+    proc.on("close", (code) => {
+      if (code !== 0) {
+        if (/does not contain any stream|Output file #0 does not contain/i.test(stderr)) {
+          resolve(null);
+          return;
+        }
+        resolve(analyzer.finish());
+        return;
+      }
+      resolve(analyzer.finish());
+    });
+  });
+}
+
+/**
+ * Inspect an exported MP4 file via ffmpeg (frame energy map, stillness, audio headroom, shutter meta).
+ */
+export async function runVerifyVideo(
+  videoPath,
+  { outPath = null, maxPeakDb = -1.3, scaleW = 320, scaleH = 180, minStillRatio = 0.1, minQuietSec = 0.6 } = {}
+) {
+  const absVideo = path.resolve(videoPath);
+  if (!fs.existsSync(absVideo)) {
+    throw new Error(`Video file not found: ${absVideo}`);
+  }
+  const ffmpegBin = findFfmpegBinary();
+  const renderMeta = readRenderMeta(absVideo);
+  const fps = probeVideoFps(ffmpegBin, absVideo, renderMeta);
+  const [diffs, audio] = await Promise.all([
+    streamVideoFrameDiffs(ffmpegBin, absVideo, scaleW, scaleH),
+    streamVideoAudioStats(ffmpegBin, absVideo, { maxPeakDb }),
+  ]);
+
+  const report = evaluateVideoOracle({
+    videoPath: absVideo,
+    fps,
+    diffs,
+    audio,
+    renderMeta,
+    maxPeakDb,
+    minStillRatio,
+    minQuietSec,
+  });
+
+  if (outPath) {
+    const absOut = path.resolve(outPath);
+    fs.mkdirSync(path.dirname(absOut), { recursive: true });
+    fs.writeFileSync(absOut, JSON.stringify(report, null, 2), "utf8");
+    return { report, reportPath: absOut };
+  }
+  return { report, reportPath: null };
+}
+
+export function formatVideoOracleReport(report) {
+  const lines = [
+    `\nSuperSlide Video Oracle (${report.passed ? "PASS" : "FAIL"}) — ${path.basename(report.videoPath)}`,
+    `Duration: ${report.energy.durationSec.toFixed(2)}s (${report.energy.frameCount} frames @ ${report.fps}fps) · meanDiff=${report.energy.meanDiff.toFixed(2)} · peakDiff=${report.energy.peakDiff.toFixed(2)}`,
+    "",
+    "Energy Map (4 bins/sec):",
+    report.energyMap,
+    "",
+    "Checks:",
+  ];
+  for (const l of report.legs) {
+    lines.push(`  [${l.status.padEnd(4)}] ${l.name.padEnd(8)} ${l.detail}`);
+  }
+  return lines.join("\n");
+}

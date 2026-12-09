@@ -17,8 +17,19 @@ import { buildSingleFileHtml, REPO_ROOT } from "./bundle.js";
 import { startDevServer } from "./dev-server.js";
 import { runCapture, runVerify } from "./headless.js";
 import { runExport } from "./export.js";
+import { runVerifyVideo, formatVideoOracleReport } from "./oracle.js";
 
 const [, , cmd, ...rest] = process.argv;
+
+const BOOLEAN_FLAGS = new Set([
+  "gpu",
+  "thumbs",
+  "no-minify",
+  "strict",
+  "verify",
+  "no-adaptive",
+  "help",
+]);
 
 function parseFlags(args) {
   const pos = [];
@@ -26,9 +37,14 @@ function parseFlags(args) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a.startsWith("--")) {
+      const eq = a.indexOf("=");
+      if (eq > 0) {
+        flags[a.slice(2, eq)] = a.slice(eq + 1);
+        continue;
+      }
       const k = a.slice(2);
       const next = args[i + 1];
-      if (next && !next.startsWith("--")) {
+      if (!BOOLEAN_FLAGS.has(k) && next && !next.startsWith("--")) {
         flags[k] = next;
         i++;
       } else {
@@ -46,10 +62,11 @@ function printHelp() {
 
 Usage:
   node cli/superslide.js dev <deckDir> [--port 4173]
-  node cli/superslide.js build <deckDir> [--out dist/deck.html] [--thumbs] [--no-minify]
-  node cli/superslide.js capture <deckDir> [--out <deckDir>/assets]
-  node cli/superslide.js verify <deckDir> [--out <dir>] [--width 1280] [--height 720]
-  node cli/superslide.js export <deckDir> [--out dist/deck.mp4] [--width 1920] [--height 1080] [--fps 30] [--crf 17]
+  node cli/superslide.js build <deckDir> [--out dist/deck.html] [--thumbs] [--no-minify] [--gpu]
+  node cli/superslide.js capture <deckDir> [--out <deckDir>/assets] [--gpu]
+  node cli/superslide.js verify <deckDir> [--out <dir>] [--width 1280] [--height 720] [--gpu] [--strict]
+  node cli/superslide.js export <deckDir> [--out dist/deck.mp4] [--width 1920] [--height 1080] [--fps 30] [--crf 17] [--gpu] [--shutter 180] [--samples 6] [--no-adaptive] [--verify] [--max-peak-db -1.3]
+  node cli/superslide.js verify-video <video.mp4> [--out report.json] [--max-peak-db -1.3]
   node cli/superslide.js new <deckName>
 `);
 }
@@ -122,6 +139,20 @@ async function main() {
     return;
   }
 
+  if (cmd === "verify-video") {
+    const videoPath = pos[0];
+    if (!videoPath) throw new Error("Usage: superslide verify-video <video.mp4> [--out report.json] [--max-peak-db -1.3]");
+    const maxPeakDb = flags["max-peak-db"] !== undefined ? Number(flags["max-peak-db"]) : -1.3;
+    const { report, reportPath } = await runVerifyVideo(videoPath, {
+      outPath: flags.out || null,
+      maxPeakDb,
+    });
+    console.log(formatVideoOracleReport(report));
+    if (reportPath) console.log(`\nReport JSON: ${reportPath}`);
+    if (!report.passed) process.exitCode = 1;
+    return;
+  }
+
   const deckDir = pos[0] || "decks/showcase";
 
   if (cmd === "dev") {
@@ -134,7 +165,7 @@ async function main() {
   }
 
   if (cmd === "capture") {
-    const res = await runCapture(deckDir, { outDir: flags.out });
+    const res = await runCapture(deckDir, { outDir: flags.out, gpu: Boolean(flags.gpu) });
     console.log(`Captured ${res.saved.length} slide thumbnails:`);
     for (const p of res.saved) console.log(`  - ${p}`);
     if (res.errors.length) {
@@ -147,7 +178,7 @@ async function main() {
   if (cmd === "build") {
     if (flags.thumbs) {
       console.log("Capturing thumbnails via headless Chrome...");
-      await runCapture(deckDir);
+      await runCapture(deckDir, { gpu: Boolean(flags.gpu) });
     }
     const res = await buildSingleFileHtml(deckDir, {
       outPath: flags.out,
@@ -166,15 +197,29 @@ async function main() {
       outDir: flags.out,
       width,
       height,
+      gpu: Boolean(flags.gpu),
+      strict: Boolean(flags.strict),
     });
     console.log(`\nSuperSlide Verification Report (${report.passed ? "PASS" : "FAIL"})`);
     console.log(`Report JSON: ${reportPath}`);
+    if (report.glRenderer) {
+      console.log(`Renderer: ${report.glRenderer} (mode=${report.gpu ? "gpu" : "auto"})`);
+    }
     console.log("\nScenes:");
     for (const sc of report.scenes) {
-      const st = sc.newErrors.length ? "FAIL" : "OK  ";
+      const legSt = sc.legibility ? sc.legibility.status : "SKIP";
+      const st = sc.newErrors.length || (report.strict && legSt === "FAIL") ? "FAIL" : "OK  ";
+      const legInfo = sc.legibility
+        ? ` | text=${legSt}(${sc.legibility.blockCount})`
+        : "";
       console.log(
-        `  [${st}] #${sc.index} ${sc.id.padEnd(12)} | enter=${sc.enterWith.padEnd(10)} | beats=${sc.beats} | perf=${sc.perfMs}ms | ${path.basename(sc.screenshot)}`
+        `  [${st}] #${sc.index} ${sc.id.padEnd(12)} | enter=${sc.enterWith.padEnd(10)} | beats=${sc.beats} | perf=${sc.perfMs}ms${legInfo} | ${path.basename(sc.screenshot)}`
       );
+      if (sc.legibility?.issues?.length) {
+        for (const iss of sc.legibility.issues) {
+          console.log(`         [${iss.level}] ${iss.code}: "${iss.text}" — ${iss.detail}`);
+        }
+      }
     }
     console.log("\nTransitions:");
     for (const tr of report.transitions) {
@@ -183,14 +228,30 @@ async function main() {
         `  [${st}] ${tr.from} -> ${tr.to} (${tr.transition}) | ${path.basename(tr.screenshot)}`
       );
     }
+    if (report.rhythm) {
+      const r = report.rhythm;
+      const cvStr = r.beatCv === null ? "n/a" : r.beatCv.toFixed(2);
+      console.log(
+        `\nRhythm [${r.status}]: ${r.beatCount} beats · beatCV=${cvStr} · nonFade=${Math.round(r.nonFadeRatio * 100)}%`
+      );
+      for (const w of r.warnings) console.log(`  [WARN] ${w}`);
+    }
     if (!report.passed) {
-      console.error("\nErrors detected:\n  - " + report.errors.join("\n  - "));
+      if (report.errors.length) {
+        console.error("\nErrors detected:\n  - " + report.errors.join("\n  - "));
+      }
+      if (report.strict && report.legibility.failCount > 0) {
+        console.error(`\nStrict legibility gate failed (${report.legibility.failCount} FAIL issue(s)).`);
+      }
       process.exitCode = 1;
     }
     return;
   }
 
   if (cmd === "export") {
+    const shutterDeg = flags.shutter !== undefined ? Number(flags.shutter) : 180;
+    const samples = flags.samples !== undefined ? Number(flags.samples) : 6;
+    const maxPeakDb = flags["max-peak-db"] !== undefined ? Number(flags["max-peak-db"]) : -1.3;
     const res = await runExport(deckDir, {
       outPath: flags.out,
       width: Number(flags.width || 1920),
@@ -199,14 +260,28 @@ async function main() {
       crf: Number(flags.crf || 17),
       preset: flags.preset || "medium",
       remuxVideo: flags["remux-video"] || null,
+      gpu: Boolean(flags.gpu),
+      shutterDeg,
+      samples,
+      adaptive: !flags["no-adaptive"],
+      verify: Boolean(flags.verify),
+      maxPeakDb,
     });
     const mb = (res.bytes / (1024 * 1024)).toFixed(2);
     console.log(
-      `\nExported MP4: ${res.outPath} (${mb} MB, ${res.frames} frames, ${res.duration.toFixed(2)}s @ ${res.fps}fps)`
+      `\nExported MP4: ${res.outPath} (${mb} MB, ${res.frames} frames, ${res.duration.toFixed(2)}s @ ${res.fps}fps in ${res.elapsedSec}s)`
+    );
+    console.log(
+      `  Shutter: ${res.shutterDeg}° · ${res.samples}x (blurred=${res.sampledFrames}, fastStill=${res.fastStillFrames}, subFrames=${res.totalSubSamples})`
     );
     console.log(
       `  Audio: ${res.audio.hasScore ? "procedural score + " : ""}${res.audio.sfxCount} SFX (${(res.audio.bytes / 1024).toFixed(0)} KB WAV)`
     );
+    if (res.metaPath) console.log(`  Meta: ${res.metaPath}`);
+    if (res.oracle) {
+      console.log(formatVideoOracleReport(res.oracle));
+      if (!res.oracle.passed) process.exitCode = 1;
+    }
     if (res.errors.length) {
       console.error("\nErrors detected during export:\n  - " + res.errors.join("\n  - "));
       process.exitCode = 1;

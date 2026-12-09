@@ -11,6 +11,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import { startDevServer } from "./dev-server.js";
+import { analyzeDeckRhythm } from "./oracle.js";
 
 function findChromeBinary() {
   const candidates = [
@@ -90,9 +91,15 @@ class CDPClient {
   }
 }
 
-export async function launchHeadlessChrome({ width = 1280, height = 720 } = {}) {
+export async function launchHeadlessChrome({ width = 1280, height = 720, gpu = false } = {}) {
   const chromeBin = findChromeBinary();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "superslide-chrome-"));
+
+  const glArgs = gpu
+    ? process.platform === "darwin"
+      ? ["--use-gl=angle", "--use-angle=metal", "--enable-gpu"]
+      : ["--use-gl=angle", "--enable-gpu"]
+    : ["--use-gl=angle", "--enable-unsafe-swiftshader"];
 
   const args = [
     "--headless=new",
@@ -105,8 +112,7 @@ export async function launchHeadlessChrome({ width = 1280, height = 720 } = {}) 
     "--disable-renderer-backgrounding",
     "--enable-webgl",
     "--ignore-gpu-blocklist",
-    "--use-gl=angle",
-    "--enable-unsafe-swiftshader",
+    ...glArgs,
     "about:blank",
   ];
 
@@ -222,12 +228,12 @@ async function captureScreenshot(cdp, outFile, { format = "png", quality = 86 } 
  */
 export async function runCapture(
   deckDir,
-  { outDir = null, width = 640, height = 360 } = {}
+  { outDir = null, width = 640, height = 360, gpu = false } = {}
 ) {
   const absDir = path.resolve(deckDir);
   const targetDir = outDir ? path.resolve(outDir) : path.join(absDir, "assets");
   const srv = await startDevServer(absDir, { port: 0, minify: false });
-  const browser = await launchHeadlessChrome({ width, height });
+  const browser = await launchHeadlessChrome({ width, height, gpu });
 
   try {
     const { errors } = await openDeckInHeadless(
@@ -278,7 +284,7 @@ export async function runCapture(
  */
 export async function runVerify(
   deckDir,
-  { outDir = null, width = 1280, height = 720, measurePerf = true } = {}
+  { outDir = null, width = 1280, height = 720, measurePerf = true, gpu = false, strict = false } = {}
 ) {
   const absDir = path.resolve(deckDir);
   const targetDir = outDir
@@ -287,12 +293,16 @@ export async function runVerify(
   fs.mkdirSync(targetDir, { recursive: true });
 
   const srv = await startDevServer(absDir, { port: 0, minify: false });
-  const browser = await launchHeadlessChrome({ width, height });
+  const browser = await launchHeadlessChrome({ width, height, gpu });
 
   try {
     const { errors, warnings } = await openDeckInHeadless(
       browser.cdp,
       `${srv.url}/?headless&px=1`
+    );
+
+    const glInfo = await browser.cdp.eval(
+      `window.__deck.test.rendererInfo ? window.__deck.test.rendererInfo() : null`
     );
 
     const scenesMeta = await browser.cdp.eval(`
@@ -321,6 +331,9 @@ export async function runVerify(
       await browser.cdp.eval(
         `window.__deck.test.seek(${JSON.stringify(sc.id)}, ${lastBeat}, ${sec})`
       );
+      const legibility = await browser.cdp.eval(
+        `window.__deck.test.auditFrame ? window.__deck.test.auditFrame() : null`
+      );
       await browser.cdp.eval(`window.__deck.test.captureSnapshot(${i})`);
 
       const pngPath = path.join(
@@ -343,6 +356,7 @@ export async function runVerify(
         enterWith: sc.enterWith,
         beats: sc.beats.length,
         perfMs,
+        legibility,
         screenshot: pngPath,
         newErrors: errors.slice(errBefore),
       });
@@ -369,12 +383,22 @@ export async function runVerify(
       });
     }
 
+    const legFailCount = sceneResults.reduce((acc, s) => acc + (s.legibility?.failCount || 0), 0);
+    const legWarnCount = sceneResults.reduce((acc, s) => acc + (s.legibility?.warnCount || 0), 0);
+    const legStatus = legFailCount > 0 ? "FAIL" : legWarnCount > 0 ? "WARN" : "PASS";
+    const rhythm = analyzeDeckRhythm(scenesMeta);
+
     const report = {
       deckDir: absDir,
       viewport: { width, height },
-      passed: errors.length === 0,
+      gpu,
+      glRenderer: glInfo?.renderer || null,
+      strict,
+      passed: errors.length === 0 && (!strict || legFailCount === 0),
       errorCount: errors.length,
       warningCount: warnings.length,
+      legibility: { status: legStatus, failCount: legFailCount, warnCount: legWarnCount },
+      rhythm,
       errors,
       warnings,
       scenes: sceneResults,

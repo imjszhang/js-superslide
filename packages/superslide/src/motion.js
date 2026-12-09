@@ -215,3 +215,21 @@ export function cameraTrack(t, keys, { defaultEase = ease.io3 } = {}) {
     rot: lerp(k0.rot, k1.rot, e),
   };
 }
+
+/**
+ * Plan deterministic sub-frame deltas for an open-shutter window inside frame step `dt`.
+ * `shutter` is the open fraction in `[0, 1]` (e.g. `0.5` equals a 180-degree shutter).
+ */
+export function planShutterSteps(dt, { shutter = 0.5, samples = 6 } = {}) {
+  const frameDt = Math.max(0, dt);
+  const frac = clamp(shutter, 0, 1);
+  const n = frac <= 0 || frameDt <= 0 ? 1 : Math.max(1, Math.round(samples));
+  if (n === 1) {
+    return { subSteps: [frameDt], gap: 0, scale: 1, samples: 1, shutter: 0 };
+  }
+  const openDt = frameDt * frac;
+  const subDt = openDt / n;
+  const subSteps = new Array(n).fill(subDt);
+  const gap = Math.max(0, frameDt - subDt * n);
+  return { subSteps, gap, scale: 1 / n, samples: n, shutter: frac };
+}

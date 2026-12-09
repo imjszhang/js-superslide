@@ -10,30 +10,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { REPO_ROOT } from "./bundle.js";
 import { startDevServer } from "./dev-server.js";
 import { launchHeadlessChrome, openDeckInHeadless } from "./headless.js";
-
-function findFfmpegBinary() {
-  const candidates = [
-    process.env.FFMPEG_PATH,
-    "/opt/homebrew/bin/ffmpeg",
-    "/usr/local/bin/ffmpeg",
-    "/usr/bin/ffmpeg",
-  ].filter(Boolean);
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  try {
-    const resolved = execFileSync("which", ["ffmpeg"], { encoding: "utf8" }).trim();
-    if (resolved && fs.existsSync(resolved)) return resolved;
-  } catch {}
-  throw new Error(
-    "ffmpeg binary not found. Install ffmpeg or set FFMPEG_PATH environment variable."
-  );
-}
+import { findFfmpegBinary, renderMetaPathFor, runVerifyVideo } from "./oracle.js";
 
 function runFfmpeg(ffmpegBin, args, label = "ffmpeg") {
   return new Promise((resolve, reject) => {
@@ -59,9 +41,17 @@ export async function runExport(
     preset = "medium",
     maxSeconds = 600,
     remuxVideo = null,
+    gpu = false,
+    shutterDeg = 180,
+    samples = 6,
+    adaptive = true,
+    verify = false,
+    maxPeakDb = -1.3,
+    writeMeta = true,
     quiet = false,
   } = {}
 ) {
+  const tStart = Date.now();
   const ffmpegBin = findFfmpegBinary();
   const absDir = path.resolve(deckDir);
   const deckName = path.basename(absDir);
@@ -69,16 +59,25 @@ export async function runExport(
     ? path.resolve(outPath)
     : path.join(REPO_ROOT, "dist", `${deckName}.mp4`);
 
+  const clampedDeg = Math.max(0, Math.min(360, Number.isFinite(shutterDeg) ? shutterDeg : 180));
+  const shutter = clampedDeg / 360;
+  const effSamples = shutter > 0 ? Math.max(1, Math.round(Number(samples) || 6)) : 1;
+  const stepOptsJson = JSON.stringify({ shutter, samples: effSamples, adaptive: Boolean(adaptive) });
+
   fs.mkdirSync(path.dirname(targetOut), { recursive: true });
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "superslide-export-"));
   const tempVideo = path.join(tmpDir, "video.mp4");
   const tempWav = path.join(tmpDir, "audio.wav");
 
   const srv = await startDevServer(absDir, { port: 0, minify: false });
-  const browser = await launchHeadlessChrome({ width, height });
+  const browser = await launchHeadlessChrome({ width, height, gpu });
 
   const dt = 1 / fps;
   const maxFrames = Math.ceil(maxSeconds * fps);
+  let glRenderer = null;
+  let sampledFrames = 0;
+  let fastStillFrames = 0;
+  let totalSubSamples = 1;
 
   try {
     const { errors } = await openDeckInHeadless(
@@ -86,11 +85,21 @@ export async function runExport(
       `${srv.url}/?headless&px=1`
     );
 
+    const glInfo = await browser.cdp.eval(
+      `window.__deck.test.rendererInfo ? window.__deck.test.rendererInfo() : null`
+    );
+    glRenderer = glInfo?.renderer || null;
+
     const prep = await browser.cdp.eval(`window.__deck.test.prepareExport()`);
     if (!quiet) {
+      const blurTag =
+        shutter > 0 && effSamples > 1
+          ? `shutter=${clampedDeg}° (${effSamples}x${adaptive ? " adaptive" : ""})`
+          : "shutter=off";
       console.log(
-        `Exporting ${deckName} (${prep.scenes} scenes, ${width}x${height} @ ${fps}fps)...`
+        `Exporting ${deckName} (${prep.scenes} scenes, ${width}x${height} @ ${fps}fps, ${blurTag}, gl=${gpu ? "gpu" : "auto"})...`
       );
+      if (glRenderer) console.log(`  WebGL renderer: ${glRenderer}`);
     }
 
     let frames = 0;
@@ -102,7 +111,7 @@ export async function runExport(
       fs.copyFileSync(srcVideo, tempVideo);
       frames = 1;
       while (!state.done && frames < maxFrames) {
-        state = await browser.cdp.eval(`window.__deck.test.stepExport(${dt})`);
+        state = await browser.cdp.eval(`window.__deck.test.stepExport(${dt}, { shutter: 0, samples: 1 })`);
         frames++;
       }
     } else {
@@ -155,7 +164,11 @@ export async function runExport(
       frames++;
 
       while (!state.done && frames < maxFrames) {
-        state = await browser.cdp.eval(`window.__deck.test.stepExport(${dt})`);
+        state = await browser.cdp.eval(`window.__deck.test.stepExport(${dt}, ${stepOptsJson})`);
+        const used = state.samplesUsed ?? 1;
+        totalSubSamples += used;
+        if (used > 1) sampledFrames++;
+        else if (state.fastStill) fastStillFrames++;
         await writeFrame();
         frames++;
         if (!quiet && Date.now() - lastLog > 3000) {
@@ -240,15 +253,60 @@ export async function runExport(
     }
 
     const stat = fs.statSync(targetOut);
+    const elapsedSec = Number(((Date.now() - tStart) / 1000).toFixed(2));
+    const renderMeta = {
+      deckName,
+      outPath: targetOut,
+      width,
+      height,
+      fps,
+      crf,
+      preset,
+      gpu,
+      glRenderer,
+      shutterDeg: clampedDeg,
+      samples: effSamples,
+      adaptive: Boolean(adaptive),
+      frames,
+      sampledFrames,
+      fastStillFrames,
+      totalSubSamples,
+      duration: Number(state.t.toFixed(3)),
+      elapsedSec,
+      audio: audioInfo,
+      createdAt: new Date().toISOString(),
+    };
+    let metaPath = null;
+    if (writeMeta) {
+      metaPath = renderMetaPathFor(targetOut);
+      fs.writeFileSync(metaPath, JSON.stringify(renderMeta, null, 2), "utf8");
+    }
+
+    let oracle = null;
+    if (verify) {
+      const resOracle = await runVerifyVideo(targetOut, { maxPeakDb });
+      oracle = resOracle.report;
+    }
+
     return {
       outPath: targetOut,
+      metaPath,
       bytes: stat.size,
       frames,
+      sampledFrames,
+      fastStillFrames,
+      totalSubSamples,
       duration: state.t,
+      elapsedSec,
       fps,
       width,
       height,
+      gpu,
+      glRenderer,
+      shutterDeg: clampedDeg,
+      samples: effSamples,
       audio: audioInfo,
+      oracle,
       errors,
     };
   } finally {

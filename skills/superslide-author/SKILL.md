@@ -36,15 +36,15 @@ Before writing scene code, sketch a **beat sheet** (`sceneId · beats[] · dur/h
    - Use **Layer 1 Custom Scenes** (Three.js 3D, GLSL `gfx.pass()`, `gfx.post()` Bloom + AgX, `TextBlock.in3D()`, `motion.js` primitives, `SelectBox.chase`) for hero/climax slides.
    - Use deterministic `f(t)` motion functions (`spring`, `chase`, `cameraTrack`, `cameraShake`, `handFloat`) instead of stateful frame accumulators so `deck.test.seek()` and `export` remain 100% deterministic.
 
-### Phase 3 · Mandatory Headless Visual Verification Loop
+### Phase 3 · Mandatory Headless Visual & Oracle Verification Loop
 ```bash
-node cli/superslide.js verify decks/<deck-name>
+node cli/superslide.js verify decks/<deck-name> --strict
 ```
 - Read `decks/<deck-name>/.superslide-verify/verify-report.json`.
-- Ensure `passed === true` (zero JS exceptions and zero WebGL/GLSL shader compile errors).
-- Check per-scene `perfMs` (target `< 16ms` on hardware GPU; software SwiftShader headless runs slower, watch for extreme outliers).
+- Ensure `passed === true` (zero JS exceptions, zero WebGL/GLSL shader compile errors, and under `--strict` zero legibility `FAIL` items).
+- Review automated `legibility` results (2D safe frame, rendered em height, HUD overlap, 3D perspective squash) and `rhythm` diagnostics (beat duration CV and transition diversity).
+- Check per-scene `perfMs` (target `< 16ms` on hardware GPU; pass `--gpu` to use hardware WebGL on macOS Metal).
 - **Visually inspect EVERY generated PNG screenshot** (`scene-XX-*.png` and `trans-XX-*.png`) using `read_file`:
-  - Verify text never clips off the `1920×1080` safe frame (`x ∈ [110, 1810]`, `y ∈ [100, 960]`) and remains legible in 3D perspective.
   - Verify high contrast between foreground text and shader backdrop.
   - Verify CJK + English line breaks look balanced without awkward orphan lines.
   - Fix any layout, contrast, or transition defects and re-run `verify` until spotless.
@@ -52,10 +52,12 @@ node cli/superslide.js verify decks/<deck-name>
 ### Phase 4 · Build & Optional Video Export
 ```bash
 node cli/superslide.js build decks/<deck-name> --thumbs
-# Optional deterministic MP4 + procedural stereo audio export:
-node cli/superslide.js export decks/<deck-name> --out dist/<deck-name>.mp4 --width 1920 --height 1080 --fps 30
+# Optional deterministic MP4 + linear-light 180° shutter motion blur + audio Oracle check:
+node cli/superslide.js export decks/<deck-name> --out dist/<deck-name>.mp4 --width 1920 --height 1080 --fps 30 --gpu --shutter 180 --samples 6 --verify
+# Or inspect any existing exported MP4:
+node cli/superslide.js verify-video dist/<deck-name>.mp4
 ```
-Deliver `dist/<deck-name>.html` (and `dist/<deck-name>.mp4` if requested).
+Use `--shutter 0` to disable motion blur or `--no-adaptive` to disable single-sample still-hold optimization. Deliver `dist/<deck-name>.html` (and `dist/<deck-name>.mp4` if requested).
 
 ---
 

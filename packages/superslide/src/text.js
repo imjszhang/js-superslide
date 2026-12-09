@@ -158,9 +158,18 @@ function tokenizeWrapUnits(chars) {
 
 export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS) {
   const blocks = new Set();
+  let renderSeq = 0;
 
   class TextBlock {
     constructor(text, opts = {}) {
+      this._is3D = false;
+      this._isHud = false;
+      this._lastFrame = -1;
+      this._maxGlyphAlpha = 1;
+      this._minGlyphSize = opts.size || 48;
+      this._lastWorld = new THREE.Matrix4();
+      this._lastVP = new THREE.Matrix4();
+      this._hasVP = false;
       this.o = {
         x: 0,
         y: 0,
@@ -221,7 +230,19 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
       this.mesh = new THREE.Mesh(geo, this.mat);
       this.mesh.frustumCulled = false;
       this.mesh.renderOrder = 10;
-      this.mesh.onBeforeRender = () => this._sync();
+      this.mesh.onBeforeRender = (_renderer, _scene, camera) => {
+        this._sync();
+        if (renderSeq > 0) {
+          this._lastFrame = renderSeq;
+          this._lastWorld.copy(this.mesh.matrixWorld);
+          if (camera) {
+            this._lastVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+            this._hasVP = true;
+          } else {
+            this._hasVP = false;
+          }
+        }
+      };
 
       blocks.add(this);
       this.set(text);
@@ -506,6 +527,8 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
       this._fn = fn;
       const arr = this.buf.array;
       const out = {};
+      let maxGlyphAlpha = 0;
+      let minGlyphSize = Infinity;
       this.glyphs.forEach((g, idx) => {
         out.dx = out.dy = out.rot = out.blur = out.clip = out.skew = 0;
         out.scale = out.sx = out.sy = out.alpha = 1;
@@ -513,6 +536,8 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
         out.g = g.color[1];
         out.b = g.color[2];
         if (fn) fn(g, out, this);
+        if (out.alpha > maxGlyphAlpha) maxGlyphAlpha = out.alpha;
+        if (out.alpha > 0.05 && g.size < minGlyphSize) minGlyphSize = g.size;
         const base = idx * 24;
         arr.set(g.rect, base);
         arr.set(g.uv, base + 4);
@@ -533,6 +558,8 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
         arr[base + 22] = g.top;
         arr[base + 23] = g.bot;
       });
+      this._maxGlyphAlpha = maxGlyphAlpha;
+      this._minGlyphSize = Number.isFinite(minGlyphSize) ? minGlyphSize : this.o.size;
       this.buf.needsUpdate = true;
       this.mesh.position.set(this.x, this.y, 0);
       this.mesh.scale.setScalar(this.scale);
@@ -594,6 +621,7 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
     }
 
     in3D(scale = 0.01, { gain = 1, depthTest = true } = {}) {
+      this._is3D = true;
       this.mat.uniforms.uLinear.value = 1;
       this.mat.uniforms.uGain.value = gain;
       this.mat.uniforms.uFlip.value = 1;
@@ -613,10 +641,175 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
     }
   }
 
+  function plainSnippet(content) {
+    const raw =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.map((sp) => String(sp?.t ?? "")).join("")
+          : "";
+    const clean = raw.replace(/\s+/g, " ").trim();
+    return clean.length > 48 ? clean.slice(0, 45) + "..." : clean;
+  }
+
   return {
     TextBlock,
     block: (text, opts) => new TextBlock(text, opts),
     blocks,
+    beginFrame() {
+      renderSeq++;
+      return renderSeq;
+    },
+    inspect({
+      baseW = 1920,
+      baseH = 1080,
+      hudActive = false,
+      minPxFail = 14,
+      minPxWarn = 20,
+      marginX = 80,
+      marginY = 70,
+      squashFail = 0.45,
+      squashWarn = 0.6,
+      hudZone = [1780, 990, 1920, 1080],
+    } = {}) {
+      const items = [];
+      const issues = [];
+      let failCount = 0;
+      let warnCount = 0;
+      const tmp = new THREE.Vector4();
+
+      const pushIssue = (blockInfo, level, code, detail) => {
+        if (level === "FAIL") failCount++;
+        else if (level === "WARN") warnCount++;
+        const entry = { level, code, text: blockInfo.text, is3D: blockInfo.is3D, detail };
+        blockInfo.issues.push({ level, code, detail });
+        issues.push(entry);
+      };
+
+      for (const b of blocks) {
+        if (b._isHud || b._lastFrame !== renderSeq) continue;
+        if (!b.mesh.visible || b.alpha <= 0.05 || b._maxGlyphAlpha <= 0.05) continue;
+        if (!b.glyphs.length || !b.box || b.box.w <= 0 || b.box.h <= 0) continue;
+        if (b._is3D && !b._hasVP) continue;
+
+        let behindCamera = false;
+        const proj = (lx, ly) => {
+          tmp.set(lx, b._is3D ? -ly : ly, 0, 1).applyMatrix4(b._lastWorld);
+          if (b._is3D) {
+            tmp.applyMatrix4(b._lastVP);
+            if (tmp.w <= 1e-4) {
+              behindCamera = true;
+              return { x: NaN, y: NaN };
+            }
+            return {
+              x: ((tmp.x / tmp.w) * 0.5 + 0.5) * baseW,
+              y: (0.5 - (tmp.y / tmp.w) * 0.5) * baseH,
+            };
+          }
+          return { x: tmp.x, y: tmp.y };
+        };
+
+        const bx = b.box;
+        const corners = [
+          proj(bx.x, bx.y),
+          proj(bx.x + bx.w, bx.y),
+          proj(bx.x + bx.w, bx.y + bx.h),
+          proj(bx.x, bx.y + bx.h),
+        ];
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        for (const c of corners) {
+          if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+          if (c.x < x0) x0 = c.x;
+          if (c.y < y0) y0 = c.y;
+          if (c.x > x1) x1 = c.x;
+          if (c.y > y1) y1 = c.y;
+        }
+
+        const cx = bx.x + bx.w * 0.5;
+        const cy = bx.y + bx.h * 0.5;
+        const em = Math.max(1, b._minGlyphSize || b.o.size);
+        const pc = proj(cx, cy);
+        const pr = proj(cx + em, cy);
+        const pu = proj(cx, cy - em);
+        const emW = behindCamera ? 0 : Math.hypot(pr.x - pc.x, pr.y - pc.y);
+        const emH = behindCamera ? 0 : Math.hypot(pu.x - pc.x, pu.y - pc.y);
+        const px = Number(emH.toFixed(1));
+        const squash = behindCamera
+          ? 0
+          : Number((Math.min(emW, emH) / Math.max(1e-4, Math.max(emW, emH))).toFixed(3));
+        const inFrame =
+          !behindCamera && x0 >= -2 && y0 >= -2 && x1 <= baseW + 2 && y1 <= baseH + 2;
+
+        const info = {
+          text: plainSnippet(b.text),
+          is3D: b._is3D,
+          px,
+          squash,
+          inFrame,
+          box: behindCamera
+            ? null
+            : [Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1)],
+          issues: [],
+        };
+
+        if (!inFrame) {
+          pushIssue(
+            info,
+            "FAIL",
+            behindCamera ? "behind-camera" : "clipped",
+            behindCamera
+              ? "3D text projects behind camera"
+              : `box [${info.box.join(",")}] exceeds ${baseW}x${baseH}`
+          );
+        } else if (
+          x0 < marginX ||
+          y0 < marginY ||
+          x1 > baseW - marginX ||
+          y1 > baseH - marginY
+        ) {
+          pushIssue(
+            info,
+            "WARN",
+            "safe-margin",
+            `box [${info.box.join(",")}] outside safe margin (${marginX},${marginY})`
+          );
+        }
+
+        if (!behindCamera && px < minPxFail) {
+          pushIssue(info, "FAIL", "too-small", `rendered em height ${px}px < ${minPxFail}px`);
+        } else if (!behindCamera && px < minPxWarn) {
+          pushIssue(info, "WARN", "small-text", `rendered em height ${px}px < ${minPxWarn}px`);
+        }
+
+        if (b._is3D && !behindCamera) {
+          if (squash < squashFail) {
+            pushIssue(info, "FAIL", "3d-squash", `perspective squash ${squash} < ${squashFail}`);
+          } else if (squash < squashWarn) {
+            pushIssue(info, "WARN", "3d-angle", `perspective squash ${squash} < ${squashWarn}`);
+          }
+        }
+
+        if (hudActive && !behindCamera && hudZone) {
+          const [hx0, hy0, hx1, hy1] = hudZone;
+          if (x0 < hx1 && x1 > hx0 && y0 < hy1 && y1 > hy0) {
+            pushIssue(
+              info,
+              "WARN",
+              "hud-overlap",
+              `box [${info.box.join(",")}] overlaps bottom-right HUD zone`
+            );
+          }
+        }
+
+        items.push(info);
+      }
+
+      const status = failCount > 0 ? "FAIL" : warnCount > 0 ? "WARN" : "PASS";
+      return { status, blockCount: items.length, failCount, warnCount, issues, blocks: items };
+    },
     refresh() {
       for (const b of blocks) {
         b._ppu = 0;
