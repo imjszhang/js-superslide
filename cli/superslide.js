@@ -325,7 +325,11 @@ async function main() {
   throw new Error(`Unknown command: ${cmd}`);
 }
 
-main().catch((err) => {
-  console.error(err.stack || err.message || err);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    if (cmd !== "dev") process.exit(process.exitCode || 0);
+  })
+  .catch((err) => {
+    console.error(err.stack || err.message || err);
+    process.exit(1);
+  });
