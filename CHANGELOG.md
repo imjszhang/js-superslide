@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Presentation-First Layer 2 Recipes (`packages/superslide/src/recipes/present.js`)**:
+  - `createMetricScene`: Animated KPI count-up cards with deterministic `spring` stagger, optional metric bars, and Beat 1 `SelectBox` accent highlight + `carry()` hook.
+  - `createTimelineScene`: Multi-beat reversible horizontal roadmap progression with spine progress fill and `SelectBox` tracking.
+  - `createGridScene`: Adaptive 2–6 card capability matrix with Beat 1 focus dimming and `SelectBox` lock-on + `carry()` hook.
+  - `createSpotlightScene`: High-DPI procedural code/spec card paired with beat-synced callouts and smooth reversible line-range `SelectBox` highlight.
+  - `decks/recipes-demo`: 5-slide interactive CJK + English presentation demonstrating full composition with Layer 2 recipes + Carry transitions.
+- **Deterministic Physics & Audio Polish (`motion.js`, `audio/`)**:
+  - Added stateless physics primitives (`spring`, `springVel`, `springSettle`, `ring`, `chase`, `cameraShake`, `handFloat`, `cameraTrack`) and `SelectBox.prototype.chase()`.
+  - Added sidechain music ducking (`createMusicBus`, `scheduleDuck`, `DEFAULT_DUCK_PROFILES`), 240 Hz UI SFX highpass isolation, `score.loop` tail wrapping, and WAV peak ceiling enforcement (`maxPeak`).
+- **GPU Shutter Blur, Carry Transitions, Oracle & Tooling (`gfx.js`, `transitions/carry.js`, `cli/`)**:
+  - Added 3 Carry spatial transitions (`morph-rect`, `zoom-through`, `iris`) and default `carry()` hooks across all Layer 2 recipes.
+  - Added 3 curated themes (`paper`, `ember`, `dusk`) and `cli/theme.js` (`superslide theme-from-image`).
+  - Added linear-light GPU shutter accumulator (`--shutter`, `--samples`) and multi-worker parallel JPEG/PNG export (`--workers`).
+  - Added `TextBlock.inspect()` automated legibility audit (`verify --strict`) and `cli/oracle.js` Video/Audio Oracle (`verify --strict`, `export --verify`, `verify-video`).
+- **Showcase & Regression Suite (`test/*.test.js`)**:
+  - Added capability showcase studies (`motion-demo`, `launch-film`, `launch-film-viral`, `domino-mosaic`, `one-dot`, `deep-zoom`) and Node native unit tests covering physics, audio, carry, shutter, themes, oracle, and presentation recipes.
+
+### Fixed
+- Closed lingering HTTP keep-alive sockets in `cli/dev-server.js` and exited non-`dev` CLI commands cleanly in `cli/superslide.js`.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
@@ -17,12 +40,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Layer 2 Recipes (`superslide/recipes`)**:
   - Curated visual themes (`editorialDark`, `swissLight`, `cinemaWarm`, `blueprint`), GLSL backdrop passes, and slide factories (`createTitleScene`, `createStatementScene`, `createSplitScene`, `createGalleryScene`).
 - **Layer 3 CLI & Verification (`cli/superslide.js`)**:
-  - `dev` — on-the-fly `esbuild` HTTP dev server.
-  - `build` — zero-dependency single-file offline HTML bundler with inlined fonts & assets.
-  - `capture` — headless Chrome CDP thumbnail generator for the slide overview grid.
-  - `verify` — automated headless Chrome verification loop capturing scene & transition PNGs, checking JS/WebGL/shader console errors, and measuring per-scene GPU ms/frame.
-  - `export` — deterministic frame-by-frame H.264 MP4 + 48kHz stereo WAV/AAC audio exporter via `ffmpeg`.
-  - `new` — starter deck scaffolding command.
+  - `dev`, `build`, `capture`, `verify`, `export`, and `new` commands.
 - **Showcase & Authoring Skill**:
-  - 7-slide `decks/showcase` reference presentation exercising Layer 1, Layer 2, and GPU transitions.
-  - `skills/superslide-author/SKILL.md` for autonomous AI agent slide authoring.
+  - 7-slide `decks/showcase` reference presentation and `skills/superslide-author/SKILL.md`.

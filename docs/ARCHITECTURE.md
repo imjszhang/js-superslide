@@ -1,6 +1,6 @@
 # SuperSlide Engine Architecture
 
-This document explains the three-layer architecture inspired by "The Last Boring Slide" and adapted for autonomous AI agent slide authoring.
+This document explains the three-layer architecture inspired by "The Last Boring Slide" and engineered for autonomous AI agent authoring of **interactive, single-file WebGL2 presentations**.
 
 ---
 
@@ -8,9 +8,9 @@ This document explains the three-layer architecture inspired by "The Last Boring
 
 ```mermaid
 flowchart TD
-    L3["Layer 3: CLI & Agent Self-Check Loop<br/>dev / verify (CDP screenshots + shader check + perf) / capture / build single-file HTML / export MP4"]
-    L2["Layer 2: Agent Recipes & Themes<br/>createTitleScene / createStatementScene / createSplitScene / createGalleryScene / THEMES / backdrops"]
-    L1["Layer 1: SuperSlide Core Runtime<br/>gfx (WebGL2 + 6-mip Bloom + AgX) · TextBlock (GPU instanced + CJK) · Deck State Machine · 10 Transitions · Audio DSP"]
+    L3["Layer 3: CLI & Self-Check Loop<br/>dev / verify --strict (CDP + shader + legibility audit) / capture / build single-file HTML / export (180 deg shutter + Oracle)"]
+    L2["Layer 2: Presentation Recipes, Themes & Physics<br/>Title, Statement, Split, Gallery, Metric, Timeline, Grid, Spotlight / 7 THEMES + theme-from-image / backdrops / motion.js"]
+    L1["Layer 1: SuperSlide Core Runtime<br/>gfx (WebGL2 + 6-mip Bloom + AgX + linear shutter) · TextBlock (CJK + in3D + inspect) · Deck State Machine · 13 Transitions · Audio DSP"]
 
     L3 --> L2
     L2 --> L1
@@ -19,27 +19,25 @@ flowchart TD
 
 ### Why Three Layers?
 
-In the original presentation, 13 bespoke slides contained ~546 KB of handcrafted 3D scenes and GLSL shaders while the core runtime was only ~39 KB. Asking an AI agent to author 50 KB of GLSL per slide from scratch is slow and error-prone. Splitting the system cleanly solves both problems:
-
-1. **Layer 1 (`superslide`)** provides rock-solid GPU infrastructure: VRAM parking, shader pre-warming (`warmAll`), adaptive resolution scaling (`1.0 → 0.84 → 0.70 → 0.58`), instanced GPU typography, 10 spatial GPU transitions, procedural Web Audio, and a deterministic headless test API.
-2. **Layer 2 (`superslide/recipes`)** gives agents high-leverage, editorial-grade slide builders and curated themes for 80% of slides—while keeping full access to raw Three.js, `gfx.pass()`, and `gfx.post()` for hero/climax slides.
-3. **Layer 3 (`cli/`)** closes the visual feedback loop: an agent writes a deck, runs `node cli/superslide.js verify decks/<name>`, inspects the rendered PNG screenshots and JSON report (JS/WebGL errors + GPU ms/frame), fixes visual issues, ships a single offline `.html` file via `build --thumbs`, or renders a deterministic MP4 with procedural audio via `export`.
+1. **Layer 1 (`superslide`)** provides rock-solid GPU infrastructure: managed FBOs & VRAM parking, shader pre-warming (`warmAll`), adaptive resolution scaling (`1.0 → 0.84 → 0.70 → 0.58`), GPU instanced typography with CJK line-wrapping & automated legibility telemetry, 13 spatial GPU transitions, deterministic `f(t)` physics (`motion.js`), procedural Web Audio with sidechain ducking, and linear-light GPU shutter accumulation.
+2. **Layer 2 (`superslide/recipes`)** gives AI agents 8 reversible presentation builders (`createTitleScene`, `createStatementScene`, `createSplitScene`, `createGalleryScene`, `createMetricScene`, `createTimelineScene`, `createGridScene`, `createSpotlightScene`), 7 curated themes (`THEMES`), and procedural GLSL backdrops—covering ~80% of slides cleanly while leaving Layer 1 open as a raw Three.js / GLSL escape hatch.
+3. **Layer 3 (`cli/`)** closes the verification loop: `verify --strict` catches JS/WebGL/shader errors plus 2D/3D text legibility & safe-frame defects, `build --thumbs` emits a zero-dependency offline single-file `.html`, and `export --verify` renders multi-worker MP4s with real 180° shutter motion blur and automated audio/motion Oracle checks.
 
 ---
 
 ## 2. Scene Contract
 
-Every slide is a plain object implementing the Scene interface:
+Every slide implements the reversible Scene contract:
 
 ```js
 export const mySlide = {
   id: "my-slide",           // URL hash ID and snapshot key
   title: "Slide Title",     // Shown in overview grid & presenter notes window
-  enterWith: "portal-in",   // Any key from BUILTIN_TRANSITIONS or custom transitions
+  enterWith: "morph-rect",  // Any key from BUILTIN_TRANSITIONS (10 spatial + 3 carry)
   hud: { color: "#ffffff", font: "monoMed", alpha: 0.75 }, // or false to hide
   beats: [
-    { dur: 2.5, delay: 0, hold: 3.5, page: "1" },
-    { dur: 3.0, hold: 4.0, page: "2" },
+    { dur: 2.2, delay: 0, hold: 3.5, page: "1" },
+    { dur: 1.6, hold: 4.0, page: "2" },
   ],
   notes: ["Beat 1 speaker notes", "Beat 2 speaker notes"],
 
@@ -48,20 +46,22 @@ export const mySlide = {
     //        createCanvasTexture, createTextSDF, overlay, text, sfx, asset,
     //        snapshots, deck, headless }
     return {
-      async init() {},      // Optional async setup (e.g. loading textures)
-      enter(s) {},          // Called when entering this scene
-      exit(s) {},           // Called when leaving this scene
-      resize() {},          // Called on viewport resize or un-park
-      update(s) {},         // Per-frame state update (s.t, s.dt, s.beat, s.p[i], s.at(i), s.k(i, t0, t1, ease))
-      render(out, s) {},    // Render scene into target `out` (WebGLRenderTarget)
+      async init() {},      // Optional async setup
+      enter(s) {},          // Called when entering scene
+      exit(s) {},           // Called when leaving scene
+      resize() {},          // Called on resize or un-park
+      update(s) {},         // Pure f(t)/s.p[i] update (supports forward & reverse)
+      render(out, s) {},    // Render scene into `out` (WebGLRenderTarget)
+      dispose() {},         // Clean up FBOs, geometries, materials, textures, overlay
 
-      // Optional spatial/interactive hooks:
-      pointer(type, px, py, s) {}, // Return true on "down" to capture drag without advancing slide
+      // Optional spatial & interactive hooks:
+      pointer(type, px, py, s) {}, // Return true on "down" to capture drag
       page(s) {},                  // Dynamic HUD page label override
-      anchor(s) {},                // { x, y, size, angle } landing target for "fold" transition
+      carry(s, side) {},           // Element rect/circle for morph-rect / zoom-through / iris
+      anchor(s) {},                // { x, y, size, angle } landing target for "fold"
       portal: {
-        in(s) {},                  // { c: [tl,tr,br,bl], a, shade } clip-space quad for "portal-in"
-        out(s) {},                 // { c: [tl,tr,br,bl], a, shade } clip-space quad for "portal-out"
+        in(s) {},                  // { c: [tl,tr,br,bl], a, shade } clip-space quad
+        out(s) {},
       },
     };
   },
@@ -75,23 +75,24 @@ export const mySlide = {
 | Name | Duration | Visual Effect | Scene Protocol |
 |---|---:|---|---|
 | `fade` | 0.7s | Smooth crossfade | None |
-| `portal-in` | 3.2s | Outgoing slide projects onto a 3D quad inside incoming slide (homography + mipmap AA) | Optional `incoming.portal.in(s)` (falls back to 3D flip) |
-| `portal-out` | 2.8s | Incoming slide emerges from a 3D quad inside outgoing slide | Optional `outgoing.portal.out(s)` (falls back to 3D flip) |
-| `fold` | 3.4s | Outgoing slide folds into a 3D origami paper boat with cast shadow and flies into place | Optional `incoming.anchor(s)` |
-| `wash` | 2.6s | Wave washes over glass and drains into rivulets, beads, sliders, and foam | None |
+| `morph-rect` | 1.35s | GPU rounded-rect SDF portal carries focal element between slides | Optional `carry(s)` hook (built into all 8 recipes) |
+| `zoom-through` | 1.45s | Exponential dive into outgoing focus card opening cleanly onto incoming slide | Optional `carry(s)` hook |
+| `iris` | 1.4s | Radial iris wipe anchored on scene focal target | Optional `carry(s)` hook |
+| `portal-in` | 3.2s | Outgoing slide projects onto a 3D quad inside incoming slide (homography + mipmap AA) | Optional `incoming.portal.in(s)` |
+| `portal-out` | 2.8s | Incoming slide emerges from a 3D quad inside outgoing slide | Optional `outgoing.portal.out(s)` |
+| `fold` | 3.4s | Outgoing slide folds into a 3D origami paper boat and flies into place | Optional `incoming.anchor(s)` |
+| `wash` | 2.6s | Wave washes over glass and drains into rivulets | None |
 | `flaps` | 2.6s | Split-flap departure board flip across grid tiles | None |
-| `slam` | 1.9s | Heavy card slam onto surface with camera shake and dust ring | None |
+| `slam` | 1.9s | Heavy card slam with camera shake and dust ring | None |
 | `daybreak` | 3.4s | Luminous bokeh light particles dissolving into the next slide | None |
-| `line` | 2.4s | Vertical squash into a single glowing string, then unfold into the next slide | None |
-| `tear` | 2.8s | Paper tears vertically down center with curling flaps, flying shreds, and soft shadow | None |
+| `line` | 2.4s | Vertical squash into a glowing string, then unfold | None |
+| `tear` | 2.8s | Paper tears vertically down center with curling flaps | None |
 
 ---
 
-## 4. Key Decouplings From the Reference HTML
+## 4. Key Architectural Foundations
 
-Compared to the original "The Last Boring Slide" presentation, the extracted engine decouples and generalizes:
-
-1. **CJK Typography & Line Wrapping**: `TextBlock._layout()` now tokenizes CJK characters individually while obeying Chinese/Japanese line-start punctuation rules, and all font presets include system CJK fallbacks (`PingFang SC`, `Hiragino Sans GB`, `Noto Sans CJK SC`, `Microsoft YaHei`).
-2. **Configurable Fonts & HUD**: Fonts can be extended or replaced per deck; HUD page numbers default cleanly to `1..N` and can be customized or disabled (`hud: false`).
-3. **Decoupled Audio Runtime**: Separated generic DSP synthesis (`dsp.js`) and Web Audio mixer (`audio/index.js`) from the deck-specific sound pack (`pack.js`), removing hardcoded scene names.
-4. **Native Headless CDP Tooling**: `cli/headless.js` talks directly to local Chrome over Node 24's built-in `WebSocket` using `?headless&px=1` and `window.__deck.test.{seek, trans, perf}`—requiring zero external Playwright browser downloads.
+1. **CJK Typography & Automated Legibility Gate**: `TextBlock._layout()` tokenizes CJK characters individually while obeying Chinese/Japanese line-start punctuation rules; `TextBlock.inspect()` + `verify --strict` enforce safe-frame margins, minimum legible glyph size, HUD avoidance, and 3D squash limits.
+2. **Configurable Fonts & Themes**: Fonts can be extended per deck; 7 curated `THEMES` (`editorialDark`, `swissLight`, `cinemaWarm`, `blueprint`, `paper`, `ember`, `dusk`) plus `superslide theme-from-image` WCAG palette extraction.
+3. **Decoupled Procedural Audio & Ducking**: Generic DSP synthesis (`dsp.js`), sidechain `createMusicBus`/`scheduleDuck`, 240 Hz UI highpass filtering, seam-free circular `score.loop` wrapping, and deterministic `OfflineAudioContext` WAV rendering.
+4. **Zero-Dependency Headless CDP & Video Oracle**: `cli/headless.js`, `cli/export.js`, and `cli/oracle.js` talk directly to local Chrome over Node's built-in `WebSocket`, supporting multi-worker JPEG/PNG range export, linear-light 180° shutter motion blur, rhythm diversity analysis, and PCM peak/clipping verification.

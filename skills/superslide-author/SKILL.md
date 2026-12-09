@@ -104,6 +104,10 @@ All functions are pure functions of time `t`:
 - `createStatementScene({ id, title, statements: [{ kicker, text, sub, style, by, dur, note }], theme, backdrop, enterWith })`
 - `createSplitScene({ id, title, leftTitle, leftBody, rightTitle, rightBody, leftRender?, rightRender?, leftTheme, rightTheme, initialSplit, enterWith, notes })`
 - `createGalleryScene({ id, title, headline, subtitle, slideIds, theme, enterWith, notes })`
+- `createMetricScene({ id, title, kicker, headline, subtitle, metrics: [{ value, from?, prefix?, suffix?, decimals?, label, detail?, bar?, accent? }], theme, backdrop, enterWith, notes })`
+- `createTimelineScene({ id, title, kicker, headline, subtitle, steps: [{ tag?, title, body?, note?, dur?, hold? }], theme, backdrop, enterWith, notes })`
+- `createGridScene({ id, title, kicker, headline, subtitle, cards: [{ tag?, title, body?, accent? }], columns?, focusIndex?, theme, backdrop, enterWith, notes })`
+- `createSpotlightScene({ id, title, kicker, headline, filename?, code, callouts: [{ title, body, lines: [start, end], note? }], theme, backdrop, enterWith, notes })`
 - `createBackdropPass(gfx, { style, colorA, colorB, accent, grain, gridScale })`
 - `createEdgeTrigger()` → `{ reset(), once(key, cond, fn, s) }`
 

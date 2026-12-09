@@ -9,6 +9,7 @@ decks/*
 !decks/domino-mosaic/
 !decks/one-dot/
 !decks/deep-zoom/
+!decks/recipes-demo/
 .superslide-cache/
 .superslide-verify/
 .DS_Store

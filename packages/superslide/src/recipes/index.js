@@ -10,3 +10,13 @@ export {
   createSplitScene,
   createGalleryScene,
 } from "./layouts.js";
+export {
+  deriveSurfacePalette,
+  formatMetricValue,
+  computeGridRects,
+  computeTimelineRects,
+  createMetricScene,
+  createTimelineScene,
+  createGridScene,
+  createSpotlightScene,
+} from "./present.js";
