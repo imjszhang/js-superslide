@@ -109,16 +109,38 @@ export function createStage(ctx, opts = {}) {
     fillGround = 0x161a1d,
     fillIntensity = 0.75,
     depthTexture = true,
+    depthScale = 1,
     samples = 4,
+    aa = "fxaa",
   } = opts;
 
-  // WebGL2 forbids MSAA combined with depthTexture on the same FBO
-  const effectiveSamples = depthTexture ? 0 : samples;
+  // WebGL2 forbids MSAA combined with depthTexture on the same FBO.
+  // Keep hardware MSAA on the color target and allocate a separate non-MSAA depth FBO lazily for DoF.
+  const stageOwner = ctx.gfx.owner ?? null;
   const rt = ctx.gfx.target({
     depth: true,
-    depthTexture,
-    samples: effectiveSamples,
+    depthTexture: false,
+    samples,
   });
+  let rtDepth = null;
+  let depthMat = null;
+  function ensureDepthTarget() {
+    if (rtDepth) return rtDepth;
+    const prevOwner = ctx.gfx.owner;
+    ctx.gfx.owner = stageOwner;
+    try {
+      rtDepth = ctx.gfx.target({
+        depth: true,
+        depthTexture: true,
+        samples: 0,
+        scale: depthScale,
+      });
+    } finally {
+      ctx.gfx.owner = prevOwner;
+    }
+    depthMat = new THREE.MeshDepthMaterial();
+    return rtDepth;
+  }
 
   const scene = new THREE.Scene();
   if (fog && typeof fog === "object") {
@@ -162,6 +184,9 @@ export function createStage(ctx, opts = {}) {
     scene,
     cam,
     rt,
+    get depthRt() {
+      return rtDepth;
+    },
     keyLight,
     rimLight,
     fillLight,
@@ -217,17 +242,35 @@ export function createStage(ctx, opts = {}) {
       return projectRect(pts, cam, ctx.view);
     },
 
-    render(out, s, { bgPass = null, post = {} } = {}) {
+    render(out, s, { bgPass = null, post = {}, prePost = null, forceDepth = false } = {}) {
       if (bgPass) {
         bgPass.render(rt);
         ctx.gfx.draw(scene, cam, rt, { clear: false, clearDepth: true });
       } else {
         ctx.gfx.draw(scene, cam, rt, { clear: true, clearDepth: true });
       }
-      ctx.gfx.post(rt, out, {
-        depth: depthTexture ? rt.depthTexture : null,
+      const wantDepth = Boolean(depthTexture && (forceDepth || (post.aperture ?? 0) > 1e-4));
+      let depthTex = null;
+      if (wantDepth) {
+        const dRt = ensureDepthTarget();
+        const prevOverride = scene.overrideMaterial;
+        const prevBg = scene.background;
+        scene.overrideMaterial = depthMat;
+        scene.background = null;
+        try {
+          ctx.gfx.draw(scene, cam, dRt, { clear: true, clearDepth: true });
+        } finally {
+          scene.overrideMaterial = prevOverride;
+          scene.background = prevBg;
+        }
+        depthTex = dRt.depthTexture || null;
+      }
+      const postSrc = typeof prePost === "function" ? prePost(rt, depthTex) || rt : rt;
+      ctx.gfx.post(postSrc, out, {
+        depth: depthTex,
         camNear: near,
         camFar: far,
+        aa,
         time: s?.t || 0,
         ...post,
       });
@@ -235,6 +278,8 @@ export function createStage(ctx, opts = {}) {
 
     dispose() {
       ctx.gfx.free(rt);
+      if (rtDepth) ctx.gfx.free(rtDepth);
+      if (depthMat) depthMat.dispose();
       if (envRT) envRT.dispose();
       keyLight.shadow?.map?.dispose();
     },

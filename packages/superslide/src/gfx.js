@@ -302,7 +302,7 @@ export function createGfx(canvas, { headless = false } = {}) {
     GLSL_COLOR +
       GLSL_HASH +
       `
-    uniform sampler2D tA,tB; uniform float uExp,uBloom,uTone,uCon,uSat,uVig,uGrain,uCA,uHal,uFade; uniform vec3 uLift,uGain,uFadeC;
+    uniform sampler2D tA,tB,tHal; uniform float uExp,uBloom,uTone,uCon,uSat,uVig,uGrain,uCA,uHal,uFade; uniform vec3 uLift,uGain,uFadeC;
     vec3 agx(vec3 v){ const mat3 M=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104);
       v=M*v; v=clamp(log2(max(v,1e-10)),-12.47393,4.026069); v=(v+12.47393)/(4.026069+12.47393);
       vec3 x2=v*v,x4=x2*x2; v=15.5*x4*x2-40.14*x4*v+31.96*x4-6.868*x2*v+.4298*x2+.1191*v-.00232;
@@ -311,7 +311,9 @@ export function createGfx(canvas, { headless = false } = {}) {
     vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
     void main(){ vec2 d=vUv-.5; vec3 c;
       if(uCA>0.){ vec2 k=d*dot(d,d)*uCA; c=vec3(texture(tA,vUv-k).r,texture(tA,vUv).g,texture(tA,vUv+k).b); } else c=texture(tA,vUv).rgb;
-      c=max(c,0.); vec3 b=texture(tB,vUv).rgb; c+=b*uBloom*vec3(1.+uHal*.35,1.,1.-uHal*.35); c*=uExp;
+      c=max(c,0.); vec3 b=texture(tB,vUv).rgb; c+=b*uBloom;
+      if(uHal>0.){ vec3 hr=max(texture(tHal,vUv).rgb-vec3(.06),vec3(0.)); c+=hr*uHal*.30*vec3(1.,.24,.06); }
+      c*=uExp;
       if(uTone>1.5) c=aces(c); else if(uTone>.5) c=agx(c);
       c=toSrgb(c); c=(c-.5)*uCon+.5; c=mix(vec3(luma(c)),c,uSat); c=c*uGain+uLift*(1.-c);
       c*=1.-uVig*smoothstep(.25,1.05,length(d*vec2(uRes.x/uRes.y,1.)*1.1)); c=mix(c,uFadeC,uFade);
@@ -320,6 +322,7 @@ export function createGfx(canvas, { headless = false } = {}) {
     {
       tA: null,
       tB: null,
+      tHal: null,
       uExp: 1,
       uBloom: 0,
       uTone: 1,
@@ -385,6 +388,58 @@ export function createGfx(canvas, { headless = false } = {}) {
     );
   }
 
+  let aaRt = null;
+  let fxaaPass = null;
+  function ensureFxaa() {
+    if (aaRt) return;
+    const prevOwner = gfx.owner;
+    gfx.owner = null;
+    aaRt = gfx.target({ type: THREE.HalfFloatType });
+    gfx.owner = prevOwner;
+    fxaaPass = gfx.pass(
+      `
+      uniform sampler2D tA;
+      float fxLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+      void main() {
+        vec2 px = 1.0 / max(uRes, vec2(1.0));
+        vec3 rgbM = texture(tA, vUv).rgb;
+        vec3 rgbNW = texture(tA, vUv + vec2(-1.0, -1.0) * px).rgb;
+        vec3 rgbNE = texture(tA, vUv + vec2(1.0, -1.0) * px).rgb;
+        vec3 rgbSW = texture(tA, vUv + vec2(-1.0, 1.0) * px).rgb;
+        vec3 rgbSE = texture(tA, vUv + vec2(1.0, 1.0) * px).rgb;
+        float lM = fxLuma(rgbM);
+        float lNW = fxLuma(rgbNW);
+        float lNE = fxLuma(rgbNE);
+        float lSW = fxLuma(rgbSW);
+        float lSE = fxLuma(rgbSE);
+        float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+        float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+        float range = lMax - lMin;
+        if (range < max(0.0312, lMax * 0.10)) {
+          o = vec4(rgbM, 1.0);
+          return;
+        }
+        vec2 dir;
+        dir.x = -((lNW + lNE) - (lSW + lSE));
+        dir.y =  ((lNW + lSW) - (lNE + lSE));
+        float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+        float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+        dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * px;
+        vec3 rgbA = 0.5 * (
+          texture(tA, clamp(vUv + dir * (1.0 / 3.0 - 0.5), 0.0, 1.0)).rgb +
+          texture(tA, clamp(vUv + dir * (2.0 / 3.0 - 0.5), 0.0, 1.0)).rgb
+        );
+        vec3 rgbB = rgbA * 0.5 + 0.25 * (
+          texture(tA, clamp(vUv + dir * -0.5, 0.0, 1.0)).rgb +
+          texture(tA, clamp(vUv + dir * 0.5, 0.0, 1.0)).rgb
+        );
+        float lB = fxLuma(rgbB);
+        o = vec4((lB < lMin || lB > lMax) ? rgbA : rgbB, 1.0);
+      }`,
+      { tA: null }
+    );
+  }
+
   gfx.post = (src, out, opts = {}) => {
     const {
       exposure = 1,
@@ -408,6 +463,7 @@ export function createGfx(canvas, { headless = false } = {}) {
       maxBlur = 0.012,
       camNear = 0.1,
       camFar = 60.0,
+      aa = "none",
       time = 0,
     } = opts;
 
@@ -425,7 +481,7 @@ export function createGfx(canvas, { headless = false } = {}) {
       gradedSrc = dofRt;
     }
 
-    if (bloom > 0) {
+    if (bloom > 0 || halation > 0) {
       let cur = gradedSrc;
       for (let i = 0; i < BLOOM_MIPS; i++) {
         bloomDown.u.tA.value = cur.texture;
@@ -449,6 +505,7 @@ export function createGfx(canvas, { headless = false } = {}) {
     const u = postPass.u;
     u.tA.value = gradedSrc.texture;
     u.tB.value = upTargets[0].texture;
+    u.tHal.value = upTargets[Math.min(2, BLOOM_MIPS - 1)].texture;
     u.uExp.value = exposure;
     u.uBloom.value = (bloom / BLOOM_MIPS) * 1.6;
     u.uTone.value = tone === "aces" ? 2 : tone === "agx" ? 1 : 0;
@@ -463,7 +520,14 @@ export function createGfx(canvas, { headless = false } = {}) {
     u.uFade.value = fade;
     u.uFadeC.value.set(...fadeColor);
     u.uTime.value = time;
-    postPass.render(out);
+    if (aa === "fxaa") {
+      ensureFxaa();
+      postPass.render(aaRt);
+      fxaaPass.u.tA.value = aaRt.texture;
+      fxaaPass.render(out);
+    } else {
+      postPass.render(out);
+    }
   };
 
   const presentPass = gfx.pass(

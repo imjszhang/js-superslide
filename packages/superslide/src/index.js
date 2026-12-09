@@ -17,6 +17,8 @@ export {
   SELECT_COLOR,
   projectRect,
   createCanvasTexture,
+  createSurfaceTexture,
+  drawEngravedText,
   createTextSDF,
 } from "./primitives.js";
 export { createDeck } from "./deck.js";

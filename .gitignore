@@ -10,6 +10,7 @@ decks/*
 !decks/one-dot/
 !decks/deep-zoom/
 !decks/recipes-demo/
+!decks/open-science/
 .superslide-cache/
 .superslide-verify/
 .DS_Store

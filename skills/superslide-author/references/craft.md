@@ -1,101 +1,114 @@
 # SuperSlide Cinema Craft & Direction Standards
 
-These guidelines steer authoring away from generic animated slide decks toward **domain-native 3D visual storytelling with One-Take continuity**.
+These guidelines anchor every SuperSlide production to **cinema film-still / Apple Keynote visual quality** with bespoke multi-pass GLSL worlds and One-Take boundary continuity.
 
 ---
 
-## 1. Anti-PPT Hard Ceilings (Enforced by `verify --strict`)
+## 1. Hard Craft Standards (Oracle + Review)
 
-1. **Screen Copy Budget**: Keep visible copy per slide ≤ 25 CJK chars or ≤ 18 English words (up to 65 chars hard ceiling before `PROSE_OVERLOAD`). Move nuanced reasoning and examples into spoken `notes[]`.
-2. **Typographic Scale Contrast**: Maintain `maxFontSize / minFontSize ≥ 3.0×` (`96–180px` focal statement vs `24–28px` vernier labels/HUD) so hierarchy reads instantaneously even at thumbnail scale (`FLAT_TYPE_SCALE` fires below `2.2×`).
-3. **No Consecutive Left-Text Splits**: Let 3D stages (`ctx.stage()`), simulations (`gfx.pingPong()`), and shaders occupy **100% of the canvas**, floating concise titles over deliberate negative space rather than repeating left-40% text columns (`PPT_SPLIT_MONOTONY`).
-4. **Animate Before You Speak (`cue()` + `delay`)**: Trigger physical geometry/light transformations in the first `0.4–2.5s` of a beat, then let the minimal statement resolve into place—and preserve calm reading holds (`stillness windows`).
-
----
-
-## 2. Orthogonal Design Axes
-
-Choose independently across all 5 axes before coding:
-
-| Axis | Cinema Choices |
-|---|---|
-| **1. Physical Medium & Stage** | `ctx.stage({ ibl: "darkfield" \| "gallery" \| "warm" \| "studio" })` · Wet darkfield glass · Sunlit archival vellum · Cast mineral ceramic · Brushed oscilloscope phosphor |
-| **2. Optics & Depth** | Shallow-DoF rack focus (`aperture`, `focusDist`) · Exponential aerial fog · Soft shadow key lighting · Macro dolly pull-back |
-| **3. Custom Glyph Kinetics** | Optical defocus lock · Micrometer vernier snap · Radial scale bloom (`TextBlock.show(p, { style: fn })`) |
-| **4. 3D Surface & Portal Transitions** | `createSurfaceTransition()` with cast shadow & specular normals · `portal-in` / `portal-out` matched 3D camera quad · `carry` focal zoom/morph |
-| **5. Acoustic World** | Tactile mechanical (`tick`, `snap`, `type`) · Paper/vellum (`paper`, `_crease`, `_page`) · Fluid/glass (`drip`, `glass`, `water`) · Harmonic score + ducking |
+1. **Full Physical Worlds, Not Void Toys**: Build three spatial depth bands on every major scene — foreground tactile anchor, midground hero with true human/architectural scale cues (stairs, mullions, trees, horizon birds, ripples, dust motes), and background landscape/sky with `aerialPerspective`.
+2. **Zero Bare Plastic Primitives**: Do not ship smooth, untextured `MeshStandardMaterial` / `MeshPhysicalMaterial` cylinders, boxes, tori, or extrusions as finished hero objects. Write `RawShaderMaterial` shaders combining `GLSL_SURFACE` micro-grain, directional warm sun vs. cool sky/bounce GI (`hemiBounceLight`), explicit Vogel-disk soft PCF shadows (`sampleShadowPCF`), height/contact AO, and backlit subsurface translucency where physically appropriate.
+3. **Lighting Contrast & Palette Diversity**:
+   - Crisp dynamic range and tonal contrast (`dynamicRange >= 0.78`, `lumaStd >= 0.14`, `p05..p95 >= 0.42`; `FLAT_LIGHTING` warns below threshold). Favor raking side-back light (`45°–135°` off camera axis) over flat front lighting.
+   - Vary natural spectra and light/dark polarity across acts (`PALETTE_MONOTONY` warns on 3+ consecutive chromatic scenes locked within `40°` hue and similar luminance).
+4. **Screen Copy & Spatial Typography**:
+   - ≤ 25 CJK chars or ≤ 18 words per beat (`PROSE_OVERLOAD` above 65 chars / 4 lines). Move prose into `notes[]`.
+   - Maintain clear typographic contrast (`scaleRatio >= 3.0×`; `FLAT_TYPE_SCALE` below `2.2×`) and no consecutive left-column PPT splits (`PPT_SPLIT_MONOTONY`).
+   - Do **not** stamp repetitive `01 · TAG · SUBTAG` micro-headers or corner-bracket HUD overlays across scenes. Put numerals, dimensions, dates, or captions directly onto 3D surfaces with `ctx.createSurfaceTexture()`.
+5. **Anti-Aliasing & Performance Budget**:
+   - Use `ctx.stage({ samples: 4, depthTexture: true, aa: "fxaa" })` for crisp, jagged-free silhouettes even when DoF is enabled.
+   - Keep every scene offline (zero remote URLs), single-file HTML `<= 2.5 MB`, and 1280×720 GPU frame time `<= 6.0 ms`.
 
 ---
 
-## 3. Cinematic Cookbooks
+## 2. Calibrated Zero-Source-Code Blind Visual Critic Rubric
 
-### A. 3D Cinema Stage with Soft Shadows, Studio IBL & Rack-Focus DoF
+The Blind Critic must inspect **only rendered PNGs** (`scene-*.png`, `scene-*-strip.png`, `seam-*-strip.png`, and a 200% silhouette/text crop) plus `verify-report.json` — **zero `.js` source files**. Anchor scores directly to theatrical animation / cinema film stills / flagship keynote cinematography (**NOT** ordinary HTML/WebGL slides).
+
+### Five Hard Auto-FAIL Vetoes (ANY single hit = immediate `Verdict: FAIL`)
+1. **VETO-1 · Aliasing or Geometry Glitch**: Visible jagged/stair-stepped 3D silhouettes (including in 200% crop), z-fighting, clipping, floating detached parts, or garbled glyphs.
+2. **VETO-2 · Plastic Tutorial Materials**: Smooth, uniform CG-plastic hero surfaces lacking micro-grain, seams/weathering, contact shadows, specular variation, or bounce lighting.
+3. **VETO-3 · Isolated Object in a Void**: Hero floating in an empty solid/gradient void or bare flat board without midground context, distant horizon/sky, scale cues, and aerial depth.
+4. **VETO-4 · Muddy Flat Lighting or Cliché Palette**: Overcast low-contrast grey light scenes lacking warm highlight vs. cool shadow separation, or 3+ consecutive dark scenes stuck in generic cyan-orange sci-fi glow.
+5. **VETO-5 · HUD Chrome / Text Collision**: Repetitive `01 · TAG` headers or sci-fi corner-bracket boxes stamped onto scenes, or floating typography slicing across luminous beams / busy focal silhouettes.
+
+### Eight Cinema Axes (ALL axes must score `>= 8.2 / 10` for Hero Shot / final `PASS`)
+1. **Silhouette Crispness & Technical Fidelity** (AA edge sharpness, clean shadows, zero shader noise artifacts)
+2. **Material Realism & Micro-Surface Tactility** (grain, joints, roughness contrast, reflections, translucency, contact AO)
+3. **Environmental Scale & Spatial Depth** (foreground / midground / background layering, aerial perspective, believable scale cues)
+4. **Lighting Drama, Color Science & Atmosphere** (raking key light, warm/cool shadow split, HDR bloom & physical halation, volumetric air)
+5. **Composition & Negative Space** (clear focal hierarchy, cinematic framing, uncluttered breathing room)
+6. **Typography & Diegetic Integration** (restraint, pairing, razor legibility, physical surface-embedded lettering where applicable)
+7. **Motion Choreography & Filmstrip Evolution** (organic parallax, light/water/air life, calm hold readability across 6-frame strip)
+8. **Transition Tactility & One-Take Continuity** *(full-deck review)* (zero seam pop, physical follow-through across `seam-*-strip.png`)
+
+---
+
+## 3. Multi-Pass Cinema Cookbook
+
+### A. Custom GLSL Sky + Explicit PCF Shadow Map + 4× MSAA World + Diegetic Text
 ```js
-import { cue, ease, cameraTrack } from "superslide";
+import * as THREE from "three";
+import { GLSL_COLOR, GLSL_ATMOS, GLSL_SURFACE, drawEngravedText } from "superslide";
 
 const stage = ctx.stage({
-  fov: 38,
-  ibl: "darkfield",
-  shadows: true,
-  depthTexture: true,
-  fog: { color: 0x050c10, density: 0.04 },
+  fov: 36,
+  near: 0.2,
+  far: 320,
+  ibl: "void",
+  shadows: false,      // explicit custom shadow RT for RawShaderMaterial
+  depthTexture: true,  // allocated lazily ONLY when aperture > 1e-4
+  samples: 4,          // true WebGL2 hardware 4× MSAA color buffer
+  aa: "fxaa",          // post-tonemap FXAA edge smoothing
 });
 
-// Position hero meshes with `castShadow = true` and `receiveShadow = true`
-stage.add(floorMesh, heroMesh);
+const shadowRt = ctx.gfx.target({ w: 2048, h: 2048, depth: true, depthTexture: true, samples: 0 });
+const shadowMat = new THREE.MeshDepthMaterial();
 
-// Inside update(s): drive physics/camera by seconds via `cue()` & `cameraTrack()`
-const reveal = cue(s, 0, 0.3, 2.8, ease.io3);
-const camPose = cameraTrack(s.at(0), [
-  { t: 0.0, x: 0.2, y: 0.8, z: 3.2 },
-  { t: 3.4, x: -0.9, y: 1.5, z: 5.8 },
-]);
-stage.look({ ...camPose, target: [0, 0, 0], mouse: s.mouse });
+// Crisp mipmapped engraved inscription sampled inside stone RawShaderMaterial
+const plaque = ctx.createSurfaceTexture({
+  width: 1024,
+  height: 1024,
+  bg: null,
+  srgb: false, // use RGB/A straight as mask + relief data
+  draw(c2d, { width, height }) {
+    drawEngravedText(c2d, {
+      text: "3.4×",
+      x: width * 0.5,
+      y: height * 0.45,
+      font: "700 240px sans-serif",
+      color: "#ffffff",
+      bevelColor: null,
+      depthColor: null,
+    });
+  },
+});
 
-// Inside render(out, s): DepthTexture DoF + AgX Bloom automatically wired!
+// Inside skyPass fragment shader: prepend GLSL_COLOR + GLSL_ATMOS
+// Inside hero RawShaderMaterial fragment shader: prepend "precision highp float;\n" + GLSL_COLOR + GLSL_ATMOS + GLSL_SURFACE
+// Use stoneGrain() / paperGrain() / waterRipples(), sampleShadowPCF(), hemiBounceLight(), and aerialPerspective().
+
+// Inside render(out, s): render shadowRt, optional rtShafts via prePost(), then:
 stage.render(out, s, {
-  bgPass,
-  post: { exposure: 1.1, bloom: 0.36, threshold: 0.78, aperture: 0.42, focusDist: 5.2, maxBlur: 0.014 },
-});
-```
-
-### B. Physical 3D Lit & Shadowed Transition (`createSurfaceTransition`)
-Notice how authoring only a 10-line `deform(...)` yields full 3D perspective curvature, specular highlights, Fresnel rim light, distinct backface shading, and a cast shadow onto `B` automatically:
-
-```js
-import { createSurfaceTransition } from "superslide";
-
-export const vellumTurn = createSurfaceTransition({
-  dur: 1.65,
-  linked: true,
-  gridX: 54,
-  gridY: 30,
-  specStrength: 0.24,
-  shadowStrength: 0.48,
-  backfaceTint: [0.91, 0.88, 0.82],
-  deform: `
-    void deform(inout vec3 pos, vec2 uv, float p, float asp, vec4 carryA, vec4 carryB, out float alpha) {
-      float k = smoothstep(0.0, 1.0, p);
-      float hinge = clamp((k * 1.45 - (1.0 - uv.x)) * 1.25, 0.0, 1.0);
-      float ang = hinge * 2.55;
-      float r = max(0.0, (1.0 - uv.x) - (1.0 - k * 1.1)) * asp;
-      pos.x -= r * (1.0 - cos(ang)) * 0.85;
-      pos.z += r * sin(ang) * 0.75;
-      alpha = 1.0 - smoothstep(0.78, 1.0, k);
-    }
-  `,
-  foley: {
-    pad: "pink",
-    filter: "lowpass",
-    freq: [260, 1400, 320],
-    gain: 0.22,
-    hits: [{ sfx: "_page", at: 0.28, gain: 0.36, bus: "wet" }],
+  bgPass: skyPass,
+  prePost: compositeShafts,
+  post: {
+    exposure: 1.06,
+    bloom: 0.28,
+    threshold: 0.95,
+    halation: 0.35,
+    tone: "agx",
+    aa: "fxaa",
+    contrast: 1.08,
+    saturation: 1.08,
+    vignette: 0.22,
+    grain: 0.018,
   },
 });
 ```
 
-### C. Seamless One-Take Boundary Rules
-Every transition boundary `A -> B` is audited by `verify --strict` across `[A_end, p=0.02, 0.25, 0.50, 0.75, 0.98, B_start]`:
-- **`seamInDiff ≤ 0.14`**: At `p = 0.02`, the transition surface must stay aligned with `A`'s settled final frame (`createSurfaceTransition` handles camera frustum alignment automatically).
-- **`seamOutDiff ≤ 0.14`**: At `p = 0.98`, if `linked: true`, match `B`'s `s.enter` entrance state cleanly (for `portal-in`, keep `B`'s initial beat 0 camera identical to `portal.in(s)`'s camera pose!).
-- **Inspect Strips**: Always open `scene-XX-*-strip.png` and `seam-XX-*-strip.png` via `read_file` to judge motion fluidity, lighting depth, and spatial flow rather than looking only at static end frames.
+### B. Seamless One-Take Boundary Rules
+Every transition boundary `A -> B` is audited across `[A_end, p=0.02, 0.25, 0.50, 0.75, 0.98, B_start]`:
+- **`seamInDiff ≤ 0.14`** and **`seamOutDiff ≤ 0.14`** (`createSurfaceTransition` aligns camera frustum at `p = 0`).
+- Honor `linked: true` when coordinating outgoing `s.exit` and incoming `s.enter` motion.
+- For `portal-in` / `portal-out`, align `B`'s initial beat-0 camera cleanly with `stage.projectQuad()`.

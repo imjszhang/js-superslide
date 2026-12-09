@@ -27,6 +27,8 @@ import {
   SELECT_COLOR,
   projectRect,
   createCanvasTexture,
+  createSurfaceTexture,
+  drawEngravedText,
   createTextSDF,
 } from "./primitives.js";
 import { createNoopAudio, renderAudioMix } from "./audio/index.js";
@@ -73,6 +75,8 @@ export async function createDeck({
     rectOf: projectRect,
     projectRect,
     createCanvasTexture,
+    createSurfaceTexture,
+    drawEngravedText,
     createTextSDF,
     SELECT: SELECT_COLOR,
     headless,
@@ -851,6 +855,11 @@ export async function createDeck({
         let minL = 1;
         let maxL = 0;
         const nPx = w * h;
+        const lumas = new Float32Array(nPx);
+        let satSum = 0;
+        let cosHue = 0;
+        let sinHue = 0;
+        let hueWeight = 0;
         for (let i = 0, j = 0; i < nPx; i++, j += 4) {
           const r = data[j];
           const g = data[j + 1];
@@ -858,20 +867,50 @@ export async function createDeck({
           rgb[i * 3] = r;
           rgb[i * 3 + 1] = g;
           rgb[i * 3 + 2] = b;
-          const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+          const rn = r / 255;
+          const gn = g / 255;
+          const bn = b / 255;
+          const lum = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
+          lumas[i] = lum;
           sum += lum;
           sumSq += lum * lum;
           if (lum < minL) minL = lum;
           if (lum > maxL) maxL = lum;
+          const mx = Math.max(rn, gn, bn);
+          const mn = Math.min(rn, gn, bn);
+          const delta = mx - mn;
+          if (mx > 1e-4) satSum += delta / mx;
+          if (delta > 0.04) {
+            let h6 = 0;
+            if (mx === rn) h6 = ((gn - bn) / delta) % 6;
+            else if (mx === gn) h6 = (bn - rn) / delta + 2;
+            else h6 = (rn - gn) / delta + 4;
+            const rad = (h6 * Math.PI) / 3;
+            cosHue += delta * Math.cos(rad);
+            sinHue += delta * Math.sin(rad);
+            hueWeight += delta;
+          }
         }
-        const lumaMean = sum / nPx;
-        const variance = Math.max(0, sumSq / nPx - lumaMean * lumaMean);
+        lumas.sort();
+        const p05Luma = nPx ? lumas[Math.floor((nPx - 1) * 0.05)] : 0;
+        const p95Luma = nPx ? lumas[Math.floor((nPx - 1) * 0.95)] : 0;
+        const lumaMean = sum / Math.max(1, nPx);
+        const variance = Math.max(0, sumSq / Math.max(1, nPx) - lumaMean * lumaMean);
+        const satMean = satSum / Math.max(1, nPx);
+        const hueDeg =
+          hueWeight / Math.max(1, nPx) > 0.025
+            ? Number((((Math.atan2(sinHue, cosHue) * 180) / Math.PI + 360) % 360).toFixed(1))
+            : null;
         return {
           w,
           h,
           lumaMean: Number(lumaMean.toFixed(4)),
           lumaStd: Number(Math.sqrt(variance).toFixed(4)),
           dynamicRange: Number((maxL - minL).toFixed(4)),
+          p05Luma: Number(p05Luma.toFixed(4)),
+          p95Luma: Number(p95Luma.toFixed(4)),
+          satMean: Number(satMean.toFixed(4)),
+          hueDeg,
           rgb,
         };
       },

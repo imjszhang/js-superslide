@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
   GLSL_OPTICS,
+  GLSL_ATMOS,
+  GLSL_SURFACE,
   createStage,
   createSurfaceTransition,
+  createSurfaceTexture,
+  drawEngravedText,
   cue,
   timelineWindow,
   ease,
@@ -22,6 +26,24 @@ test("GLSL_OPTICS exposes physical optics shader helpers", () => {
   }
 });
 
+test("GLSL_ATMOS and GLSL_SURFACE expose neutral physical shading libraries", () => {
+  for (const fn of ["skyRadiance", "cloudLayer", "aerialPerspective", "sunShaftScatter"]) {
+    assert.ok(GLSL_ATMOS.includes(fn), `missing ${fn} in GLSL_ATMOS`);
+  }
+  for (const fn of [
+    "paperGrain",
+    "stoneGrain",
+    "waterRipples",
+    "perturbNormal2",
+    "sampleShadowPCF",
+    "hemiBounceLight",
+  ]) {
+    assert.ok(GLSL_SURFACE.includes(fn), `missing ${fn} in GLSL_SURFACE`);
+  }
+  assert.equal(typeof createSurfaceTexture, "function");
+  assert.equal(typeof drawEngravedText, "function");
+});
+
 test("timelineWindow and cue compute deterministic beat-relative second windows", () => {
   assert.equal(timelineWindow(0.4, 0.5, 2.0), 0);
   assert.equal(timelineWindow(2.5, 0.5, 2.0), 1);
@@ -32,26 +54,30 @@ test("timelineWindow and cue compute deterministic beat-relative second windows"
   assert.equal(cue(mockState, 0, 0.5, 1.0, ease.lin), 0);
 });
 
-test("createStage enforces WebGL2 depth/MSAA exclusion and forwards DoF post options", () => {
+test("createStage keeps 4x MSAA color separate from lazy non-MSAA DoF depth target", () => {
   const targetOpts = [];
   const postCalls = [];
   const drawCalls = [];
-  let freed = null;
+  const freed = [];
 
   const fakeCtx = {
     view: { x0: 0, y0: 0, w: 1920, h: 1080 },
     gfx: {
       aspect: 16 / 9,
+      owner: "slot-0",
       r: null,
       target(o) {
-        targetOpts.push(o);
-        return { id: "stage-rt", depthTexture: o.depthTexture ? { id: "depth-tex" } : null };
+        targetOpts.push({ ...o, owner: this.owner });
+        return {
+          id: o.depthTexture ? "stage-depth-rt" : "stage-color-rt",
+          depthTexture: o.depthTexture ? { id: "depth-tex" } : null,
+        };
       },
       free(rt) {
-        freed = rt;
+        freed.push(rt.id);
       },
       draw(scene, cam, rt, opts) {
-        drawCalls.push({ scene, cam, rt, opts });
+        drawCalls.push({ scene, cam, rt, opts, override: Boolean(scene.overrideMaterial) });
       },
       post(rt, out, opts) {
         postCalls.push({ rt, out, opts });
@@ -68,9 +94,11 @@ test("createStage enforces WebGL2 depth/MSAA exclusion and forwards DoF post opt
     fog: { color: 0x050c10, density: 0.04 },
   });
 
-  // WebGL2 forbids combining MSAA samples with depthTexture
-  assert.equal(targetOpts[0].depthTexture, true);
-  assert.equal(targetOpts[0].samples, 0);
+  // Main color FBO retains 4x MSAA with depthTexture disabled (WebGL2 rule)
+  assert.equal(targetOpts.length, 1);
+  assert.equal(targetOpts[0].depthTexture, false);
+  assert.equal(targetOpts[0].samples, 4);
+  assert.equal(stage.depthRt, null);
   assert.ok(stage.scene.fog);
 
   stage.look({ x: 1, y: 2, z: 5, target: [0, 0, 0], mouse: { x: 0.5, y: 0 }, parallax: [0.2, 0] });
@@ -86,15 +114,28 @@ test("createStage enforces WebGL2 depth/MSAA exclusion and forwards DoF post opt
   assert.equal(portal.c.length, 4);
 
   const outRt = { id: "out" };
-  stage.render(outRt, { t: 2.5 }, { post: { aperture: 0.45, focusDist: 5.0 } });
+  // Without DoF aperture, extra depth pass is skipped
+  stage.render(outRt, { t: 1.0 }, { post: { aperture: 0 } });
   assert.equal(drawCalls.length, 1);
-  assert.equal(postCalls.length, 1);
-  assert.deepEqual(postCalls[0].opts.depth, { id: "depth-tex" });
-  assert.equal(postCalls[0].opts.aperture, 0.45);
-  assert.equal(postCalls[0].opts.camNear, 0.2);
+  assert.equal(targetOpts.length, 1);
+  assert.equal(postCalls[0].opts.depth, null);
+  assert.equal(postCalls[0].opts.aa, "fxaa");
+
+  // With DoF aperture > 0, lazy non-MSAA depth target is allocated under original owner
+  stage.render(outRt, { t: 2.5 }, { post: { aperture: 0.45, focusDist: 5.0 } });
+  assert.equal(targetOpts.length, 2);
+  assert.equal(targetOpts[1].depthTexture, true);
+  assert.equal(targetOpts[1].samples, 0);
+  assert.equal(targetOpts[1].owner, "slot-0");
+  assert.equal(drawCalls.length, 3);
+  assert.equal(drawCalls[2].override, true);
+  assert.equal(stage.scene.overrideMaterial, null);
+  assert.deepEqual(postCalls[1].opts.depth, { id: "depth-tex" });
+  assert.equal(postCalls[1].opts.aperture, 0.45);
+  assert.equal(postCalls[1].opts.camNear, 0.2);
 
   stage.dispose();
-  assert.equal(freed.id, "stage-rt");
+  assert.deepEqual(freed, ["stage-color-rt", "stage-depth-rt"]);
 });
 
 test("createSurfaceTransition builds lit + shadowed 3D passes and respects linked + fast-paths", () => {

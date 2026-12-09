@@ -189,6 +189,25 @@ test("analyzeSceneCraft detects prose overload, flat scale, left-split monotony,
   assert.ok(pptCraft.warnings.some((w) => w.includes("flat typographic scale")));
   assert.ok(pptCraft.warnings.some((w) => w.includes("almost no visual change")));
   assert.ok(pptCraft.warnings.some((w) => w.includes("left-column PPT split")));
+  assert.ok(pptCraft.warnings.some((w) => w.includes("flat, low-contrast lighting")));
+});
+
+test("analyzeSceneCraft detects flat overcast lighting and 3-scene chromatic palette monotony", () => {
+  const flatGrey = [];
+  const darkTeal = [];
+  for (let i = 0; i < 40; i++) {
+    flatGrey.push(190, 188, 182);
+    darkTeal.push(12, i % 2 === 0 ? 58 : 165, i % 2 === 0 ? 64 : 172);
+  }
+  const res = analyzeSceneCraft([
+    { id: "c1", legibility: { blockCount: 1, craft: { totalChars: 8 } }, samples: [{ rgb: flatGrey }, { rgb: darkTeal }] },
+    { id: "c2", legibility: { blockCount: 1, craft: { totalChars: 8 } }, samples: [{ rgb: flatGrey }, { rgb: darkTeal }] },
+    { id: "c3", legibility: { blockCount: 1, craft: { totalChars: 8 } }, samples: [{ rgb: flatGrey }, { rgb: darkTeal }] },
+    { id: "c4", legibility: { blockCount: 1, craft: { totalChars: 8 } }, samples: [{ rgb: darkTeal }, { rgb: flatGrey }] },
+  ]);
+  assert.ok(res.perScene[2].issues.some((i) => i.code === "PALETTE_MONOTONY"));
+  assert.ok(res.perScene[3].issues.some((i) => i.code === "FLAT_LIGHTING"));
+  assert.equal(res.perScene[0].issues.some((i) => i.code === "PALETTE_MONOTONY"), false);
 });
 
 test("analyzeBoundaryContinuity enforces seamless entry/exit, valid portals, and smooth mid transitions", () => {

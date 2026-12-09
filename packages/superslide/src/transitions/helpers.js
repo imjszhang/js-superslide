@@ -150,7 +150,7 @@ export function createPortalCompositor(ctx) {
 
   const pass = ctx.gfx.pass(
     GLSL_COLOR +
-      `uniform sampler2D tTop,tBase,tMip; uniform mat3 uH; uniform float uA; uniform vec3 uShade;
+      `uniform sampler2D tTop,tBase,tMip; uniform mat3 uH; uniform float uA,uCircle,uAsp; uniform vec2 uCCenter; uniform vec3 uShade;
       void main(){
         vec4 base=texture(tBase,vUv);
         vec3 q=uH*vec3(vUv*2.-1.,1.);
@@ -160,8 +160,18 @@ export function createPortalCompositor(ctx) {
         vec2 e0=uv/g+.5, e1=(1.-uv)/g+.5;
         vec4 e=clamp(vec4(e0,e1)+1e-3,0.,1.);
         float cov=q.z>1e-7?e.x*e.y*e.z*e.w:0.;
+        float rimGlow=0.;
+        if(uCircle>0.001){
+          vec2 cp=(uv-uCCenter)*vec2(mix(1.,uAsp,uCircle),1.);
+          float cr=length(cp);
+          float maxR=mix(1.38,.43,uCircle);
+          float soft=mix(.01,.048,uCircle);
+          float cm=1.-smoothstep(maxR-soft,maxR,cr);
+          rimGlow=exp(-pow((cr-(maxR-soft*.42))/max(.014,soft*.50),2.))*uCircle*uA;
+          cov*=cm;
+        }
         float k=cov*uA;
-        if(k<=0.){ o=base; return; }
+        if(k<=0.&&rimGlow<=0.002){ o=base; return; }
         vec2 rs=vec2(textureSize(tTop,0));
         float m=max(length(gx*rs),length(gy*rs));
         vec2 cu=clamp(uv,0.,1.);
@@ -171,10 +181,11 @@ export function createPortalCompositor(ctx) {
         if(f>0.) lt=mix(lt,textureGrad(tMip,cu,gx*.8,gy*.8).rgb,f);
         lt*=uShade;
         vec3 lb=toLin(clamp(base.rgb,0.,1.));
-        bool id=k>.9995&&f<=0.&&all(lessThan(abs(uShade-1.),vec3(1e-4)));
-        o=vec4(id?sharp:toSrgb(mix(lb,lt,k)),1.);
+        bool id=k>.9995&&f<=0.&&rimGlow<=0.001&&all(lessThan(abs(uShade-1.),vec3(1e-4)));
+        vec3 comp=mix(lb,lt,k)+vec3(1.15,.82,.42)*rimGlow*.72;
+        o=vec4(id?sharp:toSrgb(clamp(comp,0.,1.)),1.);
       }`,
-    { tTop: null, tBase: null, tMip: null, uH: H, uA: 1, uShade: shadeVec }
+    { tTop: null, tBase: null, tMip: null, uH: H, uA: 1, uShade: shadeVec, uCircle: 0, uAsp: 16 / 9, uCCenter: new THREE.Vector2(0.5, 0.5) }
   );
 
   return {
@@ -188,6 +199,11 @@ export function createPortalCompositor(ctx) {
       pass.u.tTop.value = topRt.texture;
       pass.u.tBase.value = baseRt.texture;
       pass.u.uA.value = Math.min(1, alpha);
+      pass.u.uCircle.value = quadSpec.circle ?? 0;
+      pass.u.uAsp.value = ctx.gfx.aspect || 16 / 9;
+      const cc = quadSpec.circleCenter;
+      if (Array.isArray(cc)) pass.u.uCCenter.value.set(cc[0], cc[1]);
+      else pass.u.uCCenter.value.set(0.5, 0.5);
       const sh = quadSpec.shade ?? 1;
       if (Array.isArray(sh)) shadeVec.set(sh[0], sh[1], sh[2]);
       else shadeVec.set(sh, sh, sh);

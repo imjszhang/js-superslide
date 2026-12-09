@@ -170,13 +170,73 @@ export function computeRgbDiff(rgbA, rgbB) {
   return Number((sum / (rgbA.length * 255)).toFixed(4));
 }
 
+function summarizeSampleTone(sample) {
+  if (!sample) return { lumaMean: null, lumaStd: null, dynamicRange: null, effectiveRange: null, satMean: null, hueDeg: null };
+  let { lumaMean = null, lumaStd = null, dynamicRange = null, p05Luma = null, p95Luma = null, satMean = null, hueDeg = undefined } = sample;
+  const rgb = sample.rgb;
+  if (Array.isArray(rgb) && rgb.length >= 3 && (p05Luma === null || p95Luma === null || satMean === null || hueDeg === undefined || lumaMean === null || lumaStd === null)) {
+    const nPx = Math.floor(rgb.length / 3);
+    const lumas = new Float32Array(nPx);
+    let sum = 0;
+    let sumSq = 0;
+    let satSum = 0;
+    let cosH = 0;
+    let sinH = 0;
+    let hw = 0;
+    for (let i = 0; i < nPx; i++) {
+      const rn = rgb[i * 3] / 255;
+      const gn = rgb[i * 3 + 1] / 255;
+      const bn = rgb[i * 3 + 2] / 255;
+      const lum = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
+      lumas[i] = lum;
+      sum += lum;
+      sumSq += lum * lum;
+      const mx = Math.max(rn, gn, bn);
+      const mn = Math.min(rn, gn, bn);
+      const d = mx - mn;
+      if (mx > 1e-4) satSum += d / mx;
+      if (d > 0.04) {
+        let h6 = 0;
+        if (mx === rn) h6 = ((gn - bn) / d) % 6;
+        else if (mx === gn) h6 = (bn - rn) / d + 2;
+        else h6 = (rn - gn) / d + 4;
+        const rad = (h6 * Math.PI) / 3;
+        cosH += d * Math.cos(rad);
+        sinH += d * Math.sin(rad);
+        hw += d;
+      }
+    }
+    lumas.sort();
+    const minL = lumas[0];
+    const maxL = lumas[nPx - 1];
+    if (p05Luma === null) p05Luma = Number(lumas[Math.floor((nPx - 1) * 0.05)].toFixed(4));
+    if (p95Luma === null) p95Luma = Number(lumas[Math.floor((nPx - 1) * 0.95)].toFixed(4));
+    if (lumaMean === null) lumaMean = Number((sum / nPx).toFixed(4));
+    if (lumaStd === null) lumaStd = Number(Math.sqrt(Math.max(0, sumSq / nPx - (sum / nPx) ** 2)).toFixed(4));
+    if (dynamicRange === null) dynamicRange = Number((maxL - minL).toFixed(4));
+    if (satMean === null) satMean = Number((satSum / nPx).toFixed(4));
+    if (hueDeg === undefined) {
+      hueDeg = hw / nPx > 0.025 ? Number((((Math.atan2(sinH, cosH) * 180) / Math.PI + 360) % 360).toFixed(1)) : null;
+    }
+  }
+  const effectiveRange =
+    p05Luma !== null && p95Luma !== null ? Number((p95Luma - p05Luma).toFixed(4)) : dynamicRange;
+  return { lumaMean, lumaStd, dynamicRange, p05Luma, p95Luma, effectiveRange, satMean, hueDeg: hueDeg ?? null };
+}
+
+function circularHueDiff(a, b) {
+  return Math.abs(((a - b + 540) % 360) - 180);
+}
+
 /**
- * Anti-PPT composition & verify-time motion energy analysis across scenes.
+ * Anti-PPT composition, lighting contrast, palette variety & motion energy analysis across scenes.
  */
 export function analyzeSceneCraft(scenesAudit = []) {
   const warnings = [];
   const perScene = [];
   let leftSplitStreak = 0;
+  let paletteStreak = 0;
+  let prevTone = null;
 
   for (const item of scenesAudit) {
     const id = item.id || "unknown";
@@ -197,6 +257,7 @@ export function analyzeSceneCraft(scenesAudit = []) {
     const settleMotion = diffs.length >= 5 ? Number(diffs[diffs.length - 1].toFixed(4)) : 0;
     const totalMotion = Number(diffs.reduce((a, b) => a + b, 0).toFixed(4));
     const endSample = samples[samples.length - 1] || null;
+    const tone = summarizeSampleTone(endSample);
 
     const sceneIssues = [];
     if (totalChars > 65 || maxBlockLines >= 4) {
@@ -213,6 +274,37 @@ export function analyzeSceneCraft(scenesAudit = []) {
       const msg = `Scene "${id}" shows almost no visual change across filmstrip (totalMotion=${totalMotion}).`;
       sceneIssues.push({ code: "STAGNANT_SCENE", detail: msg });
       warnings.push(msg);
+    }
+    if (
+      tone.lumaStd !== null &&
+      tone.effectiveRange !== null &&
+      (tone.lumaStd < 0.135 || tone.effectiveRange < 0.42)
+    ) {
+      const msg = `Scene "${id}" has flat, low-contrast lighting (lumaStd=${tone.lumaStd}, p05..p95=${tone.effectiveRange}) — sharpen key-vs-shadow light ratio.`;
+      sceneIssues.push({ code: "FLAT_LIGHTING", detail: msg });
+      warnings.push(msg);
+    }
+
+    const isChromatic = tone.satMean !== null && tone.satMean >= 0.14 && tone.hueDeg !== null && tone.lumaMean !== null;
+    if (isChromatic) {
+      if (
+        prevTone &&
+        circularHueDiff(tone.hueDeg, prevTone.hueDeg) <= 40 &&
+        Math.abs(tone.lumaMean - prevTone.lumaMean) < 0.25
+      ) {
+        paletteStreak++;
+      } else {
+        paletteStreak = 1;
+      }
+      prevTone = tone;
+      if (paletteStreak >= 3) {
+        const msg = `Consecutive similar palette streak through scene "${id}" (${paletteStreak} scenes near hue ${tone.hueDeg}°, luma ${tone.lumaMean}) — shift lighting spectrum or polarity.`;
+        sceneIssues.push({ code: "PALETTE_MONOTONY", detail: msg });
+        warnings.push(msg);
+      }
+    } else {
+      paletteStreak = 0;
+      prevTone = null;
     }
 
     if (centroid && centroid[0] < 0.43 && totalChars > 35) {
@@ -233,9 +325,14 @@ export function analyzeSceneCraft(scenesAudit = []) {
       scaleRatio,
       textCentroid: centroid,
       textAreaRatio: craft.textAreaRatio ?? 0,
-      lumaMean: endSample?.lumaMean ?? null,
-      lumaStd: endSample?.lumaStd ?? null,
-      dynamicRange: endSample?.dynamicRange ?? null,
+      lumaMean: tone.lumaMean,
+      lumaStd: tone.lumaStd,
+      dynamicRange: tone.dynamicRange,
+      p05Luma: tone.p05Luma,
+      p95Luma: tone.p95Luma,
+      effectiveRange: tone.effectiveRange,
+      satMean: tone.satMean,
+      hueDeg: tone.hueDeg,
       motion: { earlyMotion, midMotion, settleMotion, totalMotion, diffs },
       issues: sceneIssues,
     });

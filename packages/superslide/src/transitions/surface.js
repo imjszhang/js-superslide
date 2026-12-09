@@ -174,8 +174,11 @@ export function createSurfaceTransition({
       vec3 rawSrgb = texture(tA, clamp(vUv, 0.0, 1.0)).rgb;
       vec3 baseLin = toLin(rawSrgb);
       vec3 N = normalize(gl_FrontFacing ? vNormal : -vNormal);
+      float outAlpha = vAlpha;
       if (!gl_FrontFacing) {
-        baseLin = mix(baseLin * 0.26, toLin(uBackTint), 0.74);
+        // Frosted translucent backface retaining subtle tinted luminance from the turning frame (no opaque cardboard slab)
+        baseLin = mix(baseLin * 0.56, toLin(uBackTint), 0.38);
+        outAlpha *= 0.62;
       }
 
       vec3 L = normalize(uLightDir);
@@ -185,16 +188,17 @@ export function createSurfaceTransition({
       float wrapNdotL = max(dot(N, L) * 0.65 + 0.35, 0.0);
       float refWrap = max(dot(vec3(0.0, 0.0, 1.0), L) * 0.65 + 0.35, 0.25);
       float shade = uAmbient + (1.0 - uAmbient) * (wrapNdotL / refWrap);
-      float spec = pow(max(dot(N, H), 0.0), 42.0) * uSpec;
+      float spec = pow(max(dot(N, H), 0.0), 46.0) * uSpec;
       float rim = fresnelSchlick(max(dot(N, V), 0.0), 0.04) * uFresnel;
 
-      float tilt = length(N.xy) + vElev * 1.8 + (!gl_FrontFacing ? 1.0 : 0.0);
-      float litMix = clamp(smoothstep(0.0, 0.07, uP) * clamp(tilt * 3.0 + smoothstep(0.04, 0.2, uP), 0.0, 1.0), 0.0, 1.0);
+      // Restrict sheen, Fresnel & directional curl shading strictly to actively bending/tilting regions so flat frame blacks never wash grey
+      float tilt = length(N.xy) + vElev * 1.65 + (!gl_FrontFacing ? 1.0 : 0.0);
+      float litMix = clamp(smoothstep(0.0, 0.06, uP) * smoothstep(0.02, 0.32, tilt), 0.0, 1.0);
 
-      vec3 litLin = baseLin * clamp(shade, 0.14, 1.38) + vec3(1.0, 0.96, 0.90) * (spec + rim);
+      vec3 litLin = baseLin * clamp(shade, 0.22, 1.32) + vec3(1.0, 0.95, 0.86) * (spec + rim) * smoothstep(0.04, 0.42, tilt);
       vec3 outCol = mix(rawSrgb, toSrgb(clamp(litLin, 0.0, 1.0)), litMix);
 
-      o = vec4(clamp(outCol, 0.0, 1.0), vAlpha);
+      o = vec4(clamp(outCol, 0.0, 1.0), outAlpha);
     }`;
 
   const shadowFrag = `precision highp float;

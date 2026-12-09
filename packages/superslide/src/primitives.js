@@ -551,6 +551,123 @@ export function createCanvasTexture(w, h) {
 }
 
 /**
+ * Draw crisp typographic text with optional tracking and debossed/engraved relief styling
+ * onto a 2D surface texture intended for custom GLSL 3D mapping.
+ */
+export function drawEngravedText(
+  c2d,
+  {
+    text = "",
+    x = 0,
+    y = 0,
+    font = "700 180px sans-serif",
+    color = "#1f2429",
+    align = "center",
+    baseline = "middle",
+    tracking = 0,
+    alpha = 1,
+    bevelColor = "rgba(255,250,240,0.42)",
+    bevelOffset = [0, 3],
+    depthColor = "rgba(10,14,18,0.32)",
+    depthOffset = [0, -2],
+  } = {}
+) {
+  const str = String(text);
+  if (!str) return;
+  c2d.save();
+  c2d.font = font;
+  c2d.textBaseline = baseline;
+  c2d.globalAlpha = alpha;
+
+  const paint = (fill, ox, oy) => {
+    c2d.fillStyle = fill;
+    if (!tracking) {
+      c2d.textAlign = align;
+      c2d.fillText(str, x + ox, y + oy);
+      return;
+    }
+    const chars = [...str];
+    const widths = chars.map((ch) => c2d.measureText(ch).width);
+    const total = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
+    let cx = align === "center" ? x - total * 0.5 : align === "right" ? x - total : x;
+    c2d.textAlign = "left";
+    for (let i = 0; i < chars.length; i++) {
+      c2d.fillText(chars[i], cx + ox, y + oy);
+      cx += widths[i] + tracking;
+    }
+  };
+
+  if (bevelColor && (bevelOffset[0] || bevelOffset[1])) {
+    paint(bevelColor, bevelOffset[0], bevelOffset[1]);
+  }
+  if (depthColor && (depthOffset[0] || depthOffset[1])) {
+    paint(depthColor, depthOffset[0], depthOffset[1]);
+  }
+  paint(color, 0, 0);
+  c2d.restore();
+}
+
+/**
+ * Create a mipmapped, anisotropically filtered Canvas2D texture for diegetic 3D typography,
+ * signage, plaques, printed paper sheets, or architectural facade graphics.
+ */
+export function createSurfaceTexture({
+  width = 1024,
+  height = 1024,
+  bg = null,
+  srgb = true,
+  mipmaps = true,
+  anisotropy = 8,
+  flipY = true,
+  wrap = THREE.ClampToEdgeWrapping,
+  draw = null,
+} = {}) {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+  const c2d = canvas.getContext("2d");
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.generateMipmaps = Boolean(mipmaps);
+  tex.minFilter = mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = anisotropy;
+  tex.flipY = flipY;
+  tex.wrapS = wrap;
+  tex.wrapT = wrap;
+
+  const update = (fn = draw) => {
+    if (bg === null) {
+      c2d.clearRect(0, 0, canvas.width, canvas.height);
+    } else {
+      c2d.fillStyle = bg;
+      c2d.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    if (typeof fn === "function") {
+      fn(c2d, { width: canvas.width, height: canvas.height, drawEngravedText });
+    }
+    tex.needsUpdate = true;
+    return handle;
+  };
+
+  const handle = {
+    canvas,
+    ctx: c2d,
+    tex,
+    width: canvas.width,
+    height: canvas.height,
+    update,
+    dispose() {
+      tex.dispose();
+    },
+  };
+
+  update(draw);
+  return handle;
+}
+
+/**
  * Build a 2D exact Signed Distance Field DataTexture from text (Felzenszwalb O(N) transform).
  * Ideal for raymarched 3D extruded typography or smooth outline/glow shaders.
  */

@@ -5,58 +5,60 @@ description: Author, visually verify, and build GPU-powered single-file HTML pre
 
 # SuperSlide Authoring Guide for AI Agents
 
-Use this workflow to invent **domain-native, cinema-grade**, GPU-rendered, zero-dependency single-file HTML presentations with `js-superslide`.
-Read [references/craft.md](references/craft.md) for orthogonal design axes, `ctx.stage()` / `createSurfaceTransition()` cookbooks, Anti-PPT red lines, One-Take continuity rules, and audio discipline before authoring scenes.
+Use this workflow to invent **domain-native, cinema-still-grade**, GPU-rendered, zero-dependency single-file HTML presentations with `js-superslide`.
+Read [references/craft.md](references/craft.md) for orthogonal design axes, custom GLSL atmosphere/surface shading cookbooks (`GLSL_ATMOS`, `GLSL_SURFACE`, `createSurfaceTexture`), `ctx.stage()` / `createSurfaceTransition()` usage, Anti-Plastic red lines, One-Take continuity rules, and the 5-veto Blind Visual Critic rubric.
 
 ---
 
-## 0. Hard Creative & Anti-Cloning Policy
+## 0. Hard Creative, Anti-Plastic & Anti-Cloning Policy
 
 1. **Do NOT inspect `inbox/` or other business `decks/`** (`showcase`, `aipoch-*`, `open-science-*`, etc.) to copy layout, scene order, or visual motifs when creating a new deck. Read only the engine API, this skill, and user-provided topic materials.
-2. **Do NOT build "PPT with WebGL wallpaper"**:
-   - **Zero screen prose**: Never put explanations or multi-sentence paragraphs on slides. Keep screen copy minimal (`≤ 25` CJK chars / `≤ 18` words per beat) and put full narration in `notes[]`.
-   - **Full-bleed 100% visual stage**: Never repeat consecutive `left-text / right-diagram` split layouts (`PPT_SPLIT_MONOTONY`). Fill the frame with lit 3D worlds (`ctx.stage()`) or deep procedural optics shaders, placing oversized `96–180px` headlines + `24–28px` micro-annotations in clean negative space (`scaleRatio ≥ 3.0×`).
-   - **Show, Don't Tell (`cue()` + `delay`)**: Mix `dur: 2.5–6.5s` physical world transformations with `delay` so lighting, 3D geometry, or GPU fields act *before* the punchline headline settles.
-3. **Do NOT default to the `#2b5cff` `SelectBox` blue frame** unless the topic itself is a software/editor UI. Use `ctx.FocusMarker` (`"corners"` | `"underline"` | `"crosshair"` | `"spotlight"` | `"frame"`) or physical stage lighting/depth cues.
+2. **NO bare "plastic primitive in a void" 3D**:
+   - **Ban untextured stock `MeshStandardMaterial` / `MeshPhysicalMaterial` primitives floating over flat color gradients.** Author bespoke GLSL 300 es `RawShaderMaterial` shaders reusing `GLSL_ATMOS` and `GLSL_SURFACE` (micro-surface grain, block/fiber texture, water ripples, Vogel-disk soft PCF shadows, warm/cool hemisphere + ground-bounce GI, AO, and backlit subsurface translucency).
+   - **Three-layer world depth on every major scene**: foreground tactile anchor/details + midground hero architecture/world with genuine scale cues + background horizon/landscape/physical Rayleigh-Mie sky & clouds with `aerialPerspective`.
+   - **Intentional light ratio & palette shifts**: Avoid muddy overcast light scenes (`FLAT_LIGHTING`: keep `lumaStd >= 0.14`, `p05..p95 >= 0.42` with crisp warm sunlit faces against cool sky-lit shadows) and never lock 3+ consecutive scenes into the same cyan-orange/dark-teal sci-fi tint (`PALETTE_MONOTONY`).
+3. **Zero screen prose & zero repetitive HUD chrome**:
+   - Keep screen copy minimal (`≤ 25` CJK chars / `≤ 18` words per beat); move explanations to `notes[]`.
+   - Never repeat consecutive `left-text / right-diagram` splits (`PPT_SPLIT_MONOTONY`).
+   - **Drop mechanical `01 · CATEGORY · TAG` corner headers and corner-bracket `FocusMarker` boxes.** Do not default to the `#2b5cff` `SelectBox` blue frame unless the topic itself is a software UI.
+   - **Diegetic 3D surface typography**: On at least **50% of scenes**, integrate key numerals, scales, labels, or dates directly onto 3D physical surfaces via `ctx.createSurfaceTexture()` + `drawEngravedText()` so typography receives real perspective, surface grain, shading, shadow, and haze.
+   - **Show, Don't Tell (`cue()` + `delay`)**: Mix `dur: 2.5–6.5s` physical world motion with calm reading holds.
 4. **Physical 3D transitions & One-Take continuity**:
-   - Prefer **`createSurfaceTransition()`** (real 3D surface deformation with normals, specular highlights, backface material, and cast shadows) or **`portal-in` / `portal-out`** with `stage.projectQuad()` over flat 2D UV fades/wipes.
-   - Every adjacent scene pair `A -> B` must honor a **One-Take Handoff Contract** (verified by `One-Take Continuity` seam strips & `seamInDiff`/`seamOutDiff` checks).
+   - Prefer `createSurfaceTransition()` or `portal-in` / `portal-out` with `stage.projectQuad()` over flat 2D UV fades/wipes.
+   - Every adjacent pair `A -> B` must satisfy the One-Take Handoff Contract (`seamInDiff <= 0.14`, `seamOutDiff <= 0.14`).
 
 ---
 
-## 1. Four-Stage Studio Production Workflow
+## 1. Studio Production Workflow (with Hero Shot Gate)
 
-**Never write all scenes in one crammed single turn.** Execute these 4 isolated stages cleanly:
+**Never write all scenes in one crammed single turn.** Execute these isolated stages strictly in order:
 
 ### Stage 1 · Director's Bible (`decks/<name>/director-bible.md` — Zero Code)
-Define 2–3 distinct physical worlds and lock the winning concept before coding:
-1. **World & Material Grammar**: Medium, light rig (`ibl`: `"darkfield"` / `"studio"` / `"gallery"` / `"warm"`), typography pair, acoustic signature.
-2. **Screen Copy vs. `notes[]` Split**: Every beat lists exact screen glyphs (`≤ 20` CJK chars / `≤ 15` words) separately from spoken `notes[]`.
-3. **Silent-Film Action Script**: What happens visually across seconds `0..6s` if text is turned off? What scale or physical state transforms?
-4. **One-Take Handoff Table (`A -> B`)**: For every scene boundary, specify which element/camera motion triggers which transition (`createSurfaceTransition` / `portal-in` / `morph-rect` / `zoom-through`) and what seamlessly takes over at `B` beat 0.
+1. **World & Lighting Diversity Plan**: Give each act a genuinely distinct physical world, color spectrum, and lighting polarity (e.g., golden raking afternoon sun, dusk maritime horizon, crisp architectural daylight, chiaroscuro interior bounce — never 4 identical dark-teal rooms).
+2. **Screen Copy vs. `notes[]` & Diegetic Text Map**: List exact floating sky/negative-space headlines separately from 3D surface-engraved labels (`createSurfaceTexture`) and spoken `notes[]`.
+3. **Silent-Film Action Script**: What physically moves and transforms across seconds `0..6s` if text is hidden?
+4. **One-Take Handoff Table (`A -> B`)**: Specify carry hook / portal quad / transition physics and beat-0 takeover for every boundary.
 
-### Stage 2 · Lookdev Pilot Gate (Hero Shot + Signature 3D Transition)
+### Stage 2 · Lookdev Foundation (`lookdev.js`, `transitions.js`, `score.js`)
 - Scaffold `decks/<name>/` with `node cli/superslide.js new <deck-name>`.
-- Author shared palette/fonts (`lookdev.js`), signature `createSurfaceTransition()` transitions (`transitions.js`), music score (`score.js`), and **only Scene 1 + Scene 2** first.
-- Run `node cli/superslide.js verify decks/<name> --gpu --strict`, visually inspect `scene-01-*-strip.png`, `scene-02-*-strip.png`, and `seam-01-*-strip.png` via `read_file`, and confirm lighting, DoF, type hierarchy, and zero-pop `seamIn`/`seamOut` before fanning out.
+- Author shared palette/font helpers (`lookdev.js`), domain-native `createSurfaceTransition()` definitions (`transitions.js`), and circular `score.js`.
 
-### Stage 3 · Per-Shot Isolated Subagents
-- Once Lookdev is locked, delegate remaining Layer 1 custom scenes (`300–500` lines each) in parallel to **independent shot-engineer subagents** (`invoke_subagent`), each reading `director-bible.md` + `lookdev.js` and owning only its own `scenes/sXX-*.js` file.
-- Never place 3 consecutive Layer 2 Recipe slides; keep ≥ 50–80% native Layer 1 custom scenes (`ctx.stage()`, `ctx.gfx.pingPong()`, custom shaders, `Three.js`).
+### Stage 2.5 · Hero Shot Lookdev Gate (MANDATORY — 1 Flagship Scene First)
+- Before writing the remaining scenes, craft **1 flagship scene** at full multi-pass cinema depth (`3+` render passes/FBOs: sky/clouds, orthographic soft shadow map, `4× MSAA` custom GLSL world, optional volumetric shafts + `gfx.post` with `aa: "fxaa"`, physical `halation`, `tone: "agx"`).
+- Verify with `node cli/superslide.js verify decks/<name> --gpu --strict` (`perf <= 6.0 ms`, `FLAT_LIGHTING` absent, `0 errors`), save a **200% zoomed edge crop** to confirm zero aliasing, and run the **Calibrated Blind Visual Critic** (5 vetoes clear, all 8 axes `>= 8.2 / 10`). Lock visual quality here before proceeding.
+
+### Stage 3 · Focused Shot Craft (1–2 Scenes per Pass)
+- Build remaining Layer 1 custom scenes matching the locked Hero Shot's shader density, anti-aliasing, micro-texture, environmental scale, and lighting ratio (avoid dumping 5 thin 1-FBO scenes in a single shot).
 
 ### Stage 4 · Assembly, Oracle Verification & Blind Critic Gate
 1. Wire all scenes into `decks/<name>/index.js` and tune beat pacing (`beatCV >= 0.25`, `customTr >= 2`).
-2. Run mandatory strict GPU verification:
+2. Run strict GPU verification:
    ```bash
    node cli/superslide.js verify decks/<name> --gpu --strict
    ```
-   Confirm `passed === true`:
-   - `errors.length === 0` (zero JS/WebGL/GLSL errors)
-   - `legibility.failCount === 0`
-   - `craft.status === "PASS"` (zero `PROSE_OVERLOAD`, `FLAT_TYPE_SCALE`, `PPT_SPLIT_MONOTONY`, `STAGNANT_SCENE`)
-   - `continuity.failCount === 0` (`One-Take Continuity avgScore >= 85/100`, `seamInDiff <= 0.14`, `seamOutDiff <= 0.14`, valid `portal` quads & `carry` hooks).
-3. **Zero-Source-Code Blind Critic Review**: Invoke a separate read-only `research` subagent instructing it **not to read any `.js` files** — only inspect `scene-*-strip.png`, `seam-*-strip.png`, final `scene-*.png` shots, and `verify-report.json`. Score 1–10 on Composition, Copy Restraint, 3D Lighting/DoF, Motion Evolution, 3D Transition Tactility, and One-Take Continuity. Rework any scene or transition scoring `< 7/10`, then re-verify.
-4. Build single-file HTML & thumbnails (plus optional MP4 export):
+   Confirm `passed === true`, `errors.length === 0`, `legibility.failCount === 0`, `craft.status === "PASS"` (zero `PROSE_OVERLOAD`, `FLAT_TYPE_SCALE`, `PPT_SPLIT_MONOTONY`, `STAGNANT_SCENE`, `FLAT_LIGHTING`, `PALETTE_MONOTONY`), and `continuity.failCount === 0` (`avgScore >= 85/100`).
+3. **Zero-Source-Code Blind Visual Critic Gate**: Invoke a read-only `research` subagent instructing it **never to read any `.js` files** — inspect only `scene-*.png`, `scene-*-strip.png`, `seam-*-strip.png`, a 200% silhouette/text crop, and `verify-report.json`. Score 1–10 against the **cinema film-still / Apple Keynote bar** in [references/craft.md](references/craft.md) (8 axes `>= 8.2 / 10` AND **0 of 5 auto-FAIL vetoes triggered**). Iterate until passed.
+4. Build offline single-file HTML (`<= 2.5 MB`, zero external assets) and optional MP4 export:
    ```bash
    node cli/superslide.js build decks/<name> --thumbs --gpu
    node cli/superslide.js export decks/<name> --out dist/<name>.mp4 --width 1920 --height 1080 --fps 30 --gpu --shutter 180 --samples 6 --frame-format jpeg --workers 4 --verify
@@ -66,31 +68,30 @@ Define 2–3 distinct physical worlds and lock the winning concept before coding
 
 ## 2. Engine API Quick Reference
 
-### 3D Cinema Stage (`ctx.stage(opts)`) & Depth-of-Field
-- `const stage = ctx.stage({ fov: 38, near: 0.1, far: 80, ibl: "darkfield"|"studio"|"gallery"|"warm"|"void", fog: { color, density }, shadows: true, shadowSize: 1024, depthTexture: true })`
-  - Auto-creates soft-shadow directional key light, opposing rim light, hemisphere fill, offline PMREM Studio IBL reflections, and HDR depth FBO (`depthTexture: true` forces `samples: 0` per WebGL2 rules).
-- `stage.add(...objs)`, `stage.resize()`, `stage.look({ x, y, z, target, mouse, parallax, float, shake, zoom })`
-- `stage.projectQuad(mesh, localCorners, { shade })` → clip-space quad for `portal.in(s)` / `portal.out(s)`
-- `stage.render(out, s, { bgPass, post: { exposure, bloom, threshold, tone: "agx", aperture, focusDist, maxBlur, vignette, grain, time } })` — drives 12-tap Golden-Angle Poisson DoF directly from `stage.rt.depthTexture` when `aperture > 0`.
+### 3D Cinema Stage (`ctx.stage(opts)`) — 4× MSAA + Lazy DoF Depth
+- `const stage = ctx.stage({ fov: 38, near: 0.1, far: 180, ibl: "void"|"darkfield"|"studio"|"gallery"|"warm", fog, shadows: false|true, depthTexture: true, depthScale: 1, samples: 4, aa: "fxaa" })`
+  - **Decoupled AA + Depth**: Main color FBO `stage.rt` stays **4× hardware MSAA** (`depthTexture: false`). A separate non-MSAA depth target (`stage.depthRt`) is allocated and drawn lazily **only** when `depthTexture: true` and `post.aperture > 1e-4` (or `forceDepth: true`).
+- `stage.render(out, s, { bgPass, prePost, forceDepth, post: { exposure, bloom, threshold, halation, tone: "agx", aa: "fxaa"|"none", aperture, focusDist, maxBlur, contrast, saturation, vignette, grain, time } })`
+  - `prePost(rt, depthTex)` lets you composite half-res volumetric sun shafts or screen-space effects in linear HDR right before `gfx.post()`.
+  - `halation > 0` drives wide-mip warm crimson-amber Kodak-style HDR highlight halation (runs the bloom pyramid even when `bloom === 0`).
 
-### 3D Surface Transitions (`createSurfaceTransition`) & `createShaderTransition`
-- **`createSurfaceTransition({ dur, linked: true, gridX, gridY, fov, deform, lightDir, ambient, specStrength, fresnel, shadowStrength, shadowOffset, backfaceTint, uniforms, onFrame, foley })`**:
-  - Write a single GLSL `void deform(inout vec3 pos, vec2 uv, float p, float asp, vec4 carryA, vec4 carryB, out float alpha)` function; the engine auto-computes 3D normals, specular & Fresnel rim lighting, backface material, and a matching deformed shadow cast onto incoming `tB`.
-- **Neutral Spatial Primitives**: `"fade"`, `"portal-in"`, `"portal-out"`, `"morph-rect"`, `"zoom-through"`, `"iris"`.
-- **`createShaderTransition` / `createCompositeTransition`** + **`GLSL_OPTICS`** (`fresnelSchlick`, `intersectPlane`, `chromaticSample`, `spectralDispersion`, `softRectShadow`).
+### Physical GLSL 300 es Libraries (`"superslide"`)
+- **`GLSL_ATMOS`** (self-contained, collision-free): `skyRadiance(...)`, `cloudLayer(...)`, `aerialPerspective(...)`, `sunShaftScatter(...)`.
+- **`GLSL_SURFACE`** (self-contained, collision-free): `paperGrain(...)`, `stoneGrain(p, tileSize, out seam)`, `waterRipples(p, t)`, `perturbNormal2(...)`, `sampleShadowPCF(shadowMap, shadowCoord, bias, radiusTexels)`, `hemiBounceLight(...)`.
+- **`GLSL_OPTICS` / `GLSL_COLOR` / `GLSL_NOISE` / `GLSL_SDF` / `GLSL_HASH`**: Fresnel, plane intersection, spectral dispersion, AgX color conversion, FBM noise, SDF shapes.
 
-### Timeline, Typography, Simulation & Audio
-- **Director's Cues (`"superslide"`)**: `cue(s, beatIdx, startSec, durSec, easeFn)`, `timelineWindow(...)`, `spring(...)`, `chase(...)`, `cameraTrack(...)`, `cameraShake(...)`, `handFloat(...)`.
-- **Typography (`ctx.text(content, opts)`)**: Presets (`display`, `displayBold`, `text`, `monoMed`, `serif`, `cjkSerif`, etc.), custom `tb.show(p, { style: (g, out, st) => {} })`, `tb.in3D(scale, { gain })` (render 2D `Overlay` *after* `stage.render(...)`).
-- **Simulation & Focus**: `ctx.gfx.pingPong()`, `ctx.gfx.pass()`, `new ctx.FocusMarker({ style })`, `ctx.rectOf(pts, cam, ctx.view)`.
-- **Audio**: `ctx.sfx(name, opts)`, `ctx.audio.param("wind"|"water"|"hum"|"tension"|"speed", val, { hold })`, circular `score`.
+### Diegetic 3D Surface Textures & Transitions
+- **`ctx.createSurfaceTexture({ width, height, bg, srgb, mipmaps, anisotropy, flipY, wrap, draw })`**: Returns `{ canvas, ctx, tex, update(), dispose() }` with mipmapping + 8× anisotropic filtering for crisp angled 3D inscriptions, paper prints, plaques, and architectural signage. Use `drawEngravedText(c2d, opts)` for recessed/beveled relief glyphs.
+- **`createSurfaceTransition({ dur, linked: true, gridX, gridY, fov, deform, lightDir, ambient, specStrength, fresnel, shadowStrength, shadowOffset, backfaceTint, uniforms, onFrame, foley })`**
+- **`createShaderTransition` / `createCompositeTransition`** and neutral built-ins: `"fade"`, `"portal-in"`, `"portal-out"`, `"morph-rect"`, `"zoom-through"`, `"iris"`.
+- **Cues, Text, Audio**: `cue()`, `timelineWindow()`, `spring()`, `chase()`, `cameraTrack()`, `handFloat()`, `ctx.text()` (`.show()`, `.in3D()`), `ctx.sfx()`, `ctx.audio.param()`.
 
 ---
 
 ## 3. Common GLSL & WebGL2 Pitfalls
 
-1. **WebGL2 FBO Rule**: Never pass `samples > 0` with `depthTexture: true` (`ctx.stage()` handles this automatically).
-2. **GLSL ES 3.00 Reserved Words**: Never use `coherent`, `sample`, `smooth`, `input`, `output`, `filter`, `active`, `common`, `patch` as GLSL variable names.
-3. **GLSL Headers**: `gfx.pass()` and `createShaderTransition()` auto-prepend `#version 300 es`, `precision highp float;`, `in vec2 vUv;`, `out vec4 o;`, `uniform vec2 uRes;`, `uniform float uTime;` — never duplicate them. Note `uAsp` is only auto-declared inside transitions, not `gfx.pass()`.
-4. **Raw Materials**: In `new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3 })`, put `"precision highp float;\n"` before prepending `GLSL_NOISE` / `GLSL_COLOR` / `GLSL_OPTICS`.
-5. **Safe Frame & Contrast**: Keep all overlay text inside `x: 120..1800`, `y: 110..960`, avoid bottom-right HUD `[1780..1920, 990..1080]`, and render 2D `Overlay` after `gfx.post()` / `stage.render()`.
+1. **WebGL2 FBO Rule**: Never attach `depthTexture: true` directly onto a `samples > 0` render target (use `ctx.stage()`'s decoupled `rt` + lazy `depthRt`).
+2. **GLSL ES 3.00 Reserved Words**: Never name GLSL identifiers `coherent`, `sample`, `smooth`, `input`, `output`, `filter`, `active`, `common`, or `patch`.
+3. **GLSL Headers**: `gfx.pass()` and `createShaderTransition()` auto-prepend `#version 300 es`, `precision highp float;`, `in vec2 vUv;`, `out vec4 o;`, `uniform vec2 uRes;`, `uniform float uTime;` — never duplicate them, and always explicitly declare custom uniforms.
+4. **RawShaderMaterial**: Prepend `"precision highp float;\n"` before shader library chunks (`GLSL_ATMOS`, `GLSL_SURFACE`, `GLSL_COLOR`, etc.). For explicit soft shadows in custom `RawShaderMaterial`, render geometry into a `2048×2048` `{ depth: true, depthTexture: true, samples: 0 }` target with `THREE.MeshDepthMaterial` and sample it via `sampleShadowPCF()`.
+5. **Safe Frame & Contrast**: Keep floating overlay text inside `x: 120..1800`, `y: 110..960`, avoid bottom-right HUD `[1780..1920, 990..1080]`, and render 2D `Overlay` after `stage.render(...)`.

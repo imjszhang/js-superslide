@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Anti-Aliased Stage, Physical Atmosphere/Surface GLSL & Diegetic Surface Text (`stage.js`, `gfx.js`, `glsl.js`, `primitives.js`, `deck.js`)**:
+  - Decoupled hardware `4× MSAA` color target (`stage.rt`, `depthTexture: false`) from a lazy separate non-MSAA depth target (`stage.depthRt`, allocated only when `aperture > 1e-4` or `forceDepth: true`), plus optional `prePost(rt, depthTex)` hook for linear-HDR compositing (e.g., volumetric sun shafts).
+  - Upgraded `gfx.post()` with opt-in perceptual-luma **FXAA 3.11** (`aa: "fxaa"`, enabled by default in `stage.render()`) and wide-mip warm crimson-amber **physical film halation**.
+  - Added self-contained, collision-free `GLSL_ATMOS` (`skyRadiance`, `cloudLayer`, `aerialPerspective`, `sunShaftScatter`) and `GLSL_SURFACE` (`paperGrain`, `stoneGrain`, `waterRipples`, `perturbNormal2`, `sampleShadowPCF`, `hemiBounceLight`) libraries.
+  - Added `createSurfaceTexture()` (mipmapped + anisotropic Canvas2D texture handle) and `drawEngravedText()` for diegetic typography integrated onto custom GLSL 3D surfaces, also exposed on `ctx`.
+- **3D Surface & Portal Transition Refinements + `decks/open-science` Cinema Benchmark (`transitions/surface.js`, `transitions/helpers.js`, `decks/open-science/`)**:
+  - Updated `createSurfaceTransition()` so specular/Fresnel curl lighting applies strictly to actively bending/tilting geometry (preserving clean dark black levels on flat frames) with translucent frosted backfaces.
+  - Extended `createPortalCompositor()` with optional feathered circular aperture masking (`circle`, `circleCenter`, golden rim glow) for concentric optical portal handoffs.
+  - Rebuilt all 6 scenes (`s01-lens`..`s06-light`) and 4 custom 3D surface transitions in `decks/open-science/` using pure custom GLSL3 shaders, `GLSL_ATMOS`/`GLSL_SURFACE`, real GPU planar reflections, 2048×2048 shadows, and GPU Gray-Scott morphogenesis (strict GPU verify `PASS`, `One-Take Continuity 100/100`, Blind Critic `8.4/10 PASS` across all 8 axes with `0/5` vetoes).
+- **Lighting Contrast & Palette Diversity Oracle Checks + Calibrated Cinema Blind Critic (`cli/oracle.js`, `deck.js`, `skills/superslide-author/`)**:
+  - Extended `deck.test.sampleFrame()` with `p05Luma`, `p95Luma`, `satMean`, and `hueDeg`; added `FLAT_LIGHTING` (`lumaStd < 0.135` or `p05..p95 < 0.42`) and `PALETTE_MONOTONY` (3+ consecutive chromatic scenes near the same hue/luminance) diagnostics to `analyzeSceneCraft()`.
+  - Added Stage 2.5 Hero Shot Lookdev Gate and the 5-veto / 8-axis (`>= 8.2/10`) calibrated Blind Visual Critic rubric to `skills/superslide-author/`.
 - **Cinema 3D Stage, DoF Optics & Physical Surface Transitions (`stage.js`, `gfx.js`, `glsl.js`, `transitions/surface.js`, `motion.js`)**:
   - `ctx.stage(opts)` (`createStage`): First-class 3D stage with procedural offline PMREM Studio IBL presets (`darkfield`, `studio`, `gallery`, `warm`, `void`), soft-shadow 3-point lighting, exponential fog, WebGL2-safe `depthTexture` FBOs, `.look()`, `.projectQuad()`, and `.projectBox()`.
   - Golden-angle 12-tap Poisson bokeh Depth-of-Field (`aperture`, `focusDist`, `maxBlur`, `depth`) in `gfx.post()` and `PCFSoftShadowMap` renderer shadows.
