@@ -68,9 +68,10 @@ js-superslide/
 │   └── src/
 │       ├── index.js            # Public barrel export
 │       ├── math.js             # Easing curves, Mulberry32 PRNG, damping, color helpers
-│       ├── motion.js           # Deterministic physics (spring, springVel, chase, ring, cameraShake, handFloat, cameraTrack, planShutterSteps)
-│       ├── glsl.js             # GLSL 300 es library (hash, noise, fbm, SDF, sRGB, blackbody)
-│       ├── gfx.js              # WebGL2 renderer, FBOs, pingPong(), VRAM parking, Bloom + AgX post(), GPU linear shutter accumulator
+│       ├── motion.js           # Deterministic physics (spring, springVel, chase, ring, cameraShake, handFloat, cameraTrack, cue, planShutterSteps)
+│       ├── glsl.js             # GLSL 300 es library (hash, noise, fbm, SDF, sRGB, blackbody, GLSL_OPTICS)
+│       ├── gfx.js              # WebGL2 renderer, FBOs, pingPong(), VRAM parking, Bloom + DoF + AgX post(), GPU linear shutter accumulator
+│       ├── stage.js            # First-class 3D Cinema Stage (`ctx.stage`): soft shadows, procedural PMREM Studio IBL presets, fog & DoF integration
 │       ├── fonts.js            # Configurable font registry + automatic CJK fallback stack
 │       ├── text.js             # Instanced GPU TextBlock (rich spans, CJK wrap, custom show() fn, 28-tap blur, .in3D(), inspect())
 │       ├── viewport.js         # Virtual 1920×1080 responsive orthographic viewport & Overlay
@@ -79,15 +80,15 @@ js-superslide/
 │       ├── ui.js               # Presenter controls (notes, popup notes, overview grid, help, URL hash)
 │       ├── boot.js             # mountDeck() entrypoint
 │       ├── audio/              # Procedural Web Audio DSP, PADsynth, 34 SFX, custom transition Foley, audio.param(), sidechain ducking & offline mix
-│       ├── transitions/        # 6 neutral spatial transitions (fade, portal-in/out, morph-rect, zoom-through, iris) + custom transition factories
+│       ├── transitions/        # 6 neutral spatial transitions + createShaderTransition, createCompositeTransition & createSurfaceTransition (3D lit/shadowed surfaces)
 │       └── recipes/            # Layer 2 agent recipes (Title, Statement, Split, Gallery, Metric, Timeline, Grid, Spotlight), 7 THEMES & backdrops
 ├── cli/
 │   ├── superslide.js           # Unified CLI: dev | build | capture | verify | export | verify-video | theme-from-image | new
 │   ├── bundle.js               # esbuild + single-file HTML inliner
 │   ├── dev-server.js           # On-the-fly esbuild dev server
 │   ├── export.js               # Parallel headless Chrome H.264 MP4 + 180° shutter blur + AAC audio exporter
-│   ├── headless.js             # Native Chrome DevTools Protocol (CDP) verifier, legibility audit & thumbnail capturer
-│   ├── oracle.js               # Rhythm diagnostics, temporal frame energy & WAV peak/RMS/clipping Video Oracle
+│   ├── headless.js             # Native Chrome CDP verifier: 6-frame filmstrips, One-Take seam strips, legibility audit & thumbnail capturer
+│   ├── oracle.js               # Rhythm, Anti-PPT craft, One-Take Boundary Continuity, temporal frame energy & WAV Video Oracle
 │   ├── theme.js                # K-means color extractor & WCAG-compliant theme builder
 │   └── template.html           # Zero-chrome presentation shell
 ├── decks/                      # Interactive presentations & GPU capability studies

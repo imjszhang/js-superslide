@@ -8,9 +8,9 @@ This document explains the three-layer architecture inspired by "The Last Boring
 
 ```mermaid
 flowchart TD
-    L3["Layer 3: CLI & Self-Check Loop<br/>dev / verify --strict (CDP + shader + legibility audit) / capture / build single-file HTML / export (180 deg shutter + Oracle)"]
+    L3["Layer 3: CLI & Self-Check Loop<br/>dev / verify --strict (Filmstrip + One-Take Continuity Oracle + Craft Audit) / build single-file HTML / export (180 deg shutter + Oracle)"]
     L2["Layer 2: Presentation Recipes, Themes & Physics<br/>Title, Statement, Split, Gallery, Metric, Timeline, Grid, Spotlight / 7 THEMES + theme-from-image / backdrops / motion.js"]
-    L1["Layer 1: SuperSlide Core Runtime<br/>gfx (WebGL2 + 6-mip Bloom + AgX + pingPong + linear shutter) · TextBlock (CJK + custom glyph fn + in3D + inspect) · Deck State Machine · 6 Neutral Transitions + Custom Factories · Audio DSP"]
+    L1["Layer 1: SuperSlide Core Runtime<br/>gfx (WebGL2 + DoF + 6-mip Bloom + AgX + pingPong) · stage (Shadow/IBL 3D Stage) · TextBlock · Transitions (6 Neutral + Shader/Composite/3D Surface) · Audio DSP"]
 
     L3 --> L2
     L2 --> L1
@@ -19,9 +19,9 @@ flowchart TD
 
 ### Why Three Layers?
 
-1. **Layer 1 (`superslide`)** provides rock-solid GPU infrastructure: managed FBOs, `pingPong()` simulation targets & VRAM parking, shader pre-warming (`warmAll`), adaptive resolution scaling (`1.0 → 0.84 → 0.70 → 0.58`), GPU instanced typography with CJK line-wrapping, custom `show()` glyph callbacks & automated legibility telemetry, 6 neutral spatial transitions plus `createShaderTransition` / `createCompositeTransition` custom transition factories, theme-agnostic `FocusMarker`, deterministic `f(t)` physics (`motion.js`), procedural Web Audio with sidechain ducking & custom transition Foley, and linear-light GPU shutter accumulation.
-2. **Layer 2 (`superslide/recipes`)** gives AI agents 8 reversible presentation builders (`createTitleScene`, `createStatementScene`, `createSplitScene`, `createGalleryScene`, `createMetricScene`, `createTimelineScene`, `createGridScene`, `createSpotlightScene`), 7 curated themes (`THEMES`), and procedural GLSL backdrops—covering ~80% of slides cleanly while leaving Layer 1 open as a raw Three.js / GLSL escape hatch.
-3. **Layer 3 (`cli/`)** closes the verification loop: `verify --strict` catches JS/WebGL/shader errors plus 2D/3D text legibility & safe-frame defects, `build --thumbs` emits a zero-dependency offline single-file `.html`, and `export --verify` renders multi-worker MP4s with real 180° shutter motion blur and automated audio/motion Oracle checks.
+1. **Layer 1 (`superslide`)** provides rock-solid GPU infrastructure: `ctx.stage()` (3D soft-shadow lighting, offline PMREM Studio IBL presets, depth-texture DoF, exponential fog), `gfx` (managed FBOs, `pingPong()`, 6-mip Bloom + AgX + 12-tap Golden-Angle Poisson DoF + GPU linear shutter), `TextBlock` (CJK line-wrap, custom glyph callbacks, `in3D()`, legibility & craft telemetry), 6 neutral transitions plus `createShaderTransition` / `createCompositeTransition` / `createSurfaceTransition` (lit & shadowed 3D deformed transition surfaces), procedural Web Audio with ducking & custom Foley, and deterministic `motion.js` (`spring`, `chase`, `cameraTrack`, `cue`).
+2. **Layer 2 (`superslide/recipes`)** gives supporting recipe builders and curated themes for dense structured slides alongside native Layer 1 worlds.
+3. **Layer 3 (`cli/`)** closes the verification loop: `verify --strict` captures **6-frame scene filmstrips (`scene-*-strip.png`)**, **6-frame One-Take boundary seam strips (`seam-*-strip.png`)**, shader/legibility checks, Anti-PPT craft telemetry, and `One-Take Continuity` seam scoring; `build --thumbs` emits offline single-file `.html`; `export --verify` renders 180° shutter MP4s.
 
 ---
 
@@ -81,7 +81,7 @@ export const mySlide = {
 | `portal-out` | 2.8s | Incoming slide emerges from a 3D quad inside outgoing slide | Optional `outgoing.portal.out(s)` |
 
 ### Custom Theme-Specific Transitions
-Use `createShaderTransition({ dur, frag, uniforms, onFrame, foley })` or `createCompositeTransition({ dur, setup, render, start, dispose, foley })` and register them via `mountDeck({ scenes, transitions: { "my-tr": myTr } })`. Custom transitions automatically receive `tA`, `tB`, `p`, `uAsp`, `uCarryA`, `uCarryB`, and declarative or programmatic `foley`.
+Use `createSurfaceTransition({ dur, deform, specStrength, shadowStrength, backfaceTint, foley })` for lit, shadowed 3D deformed transitions, or `createShaderTransition` / `createCompositeTransition`, and register them via `mountDeck({ scenes, transitions: { "my-tr": myTr } })`.
 
 ---
 

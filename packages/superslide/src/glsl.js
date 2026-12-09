@@ -39,6 +39,41 @@ float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec3 blackbody(float t){t/=100.;vec3 c;c.r=t<66.?1.:clamp(1.292936*pow(t-60.,-.1332047),0.,1.);c.g=t<66.?clamp(.3900816*log(t)-.6318414,0.,1.):clamp(1.129891*pow(t-60.,-.0755148),0.,1.);c.b=t>=66.?1.:t<=19.?0.:clamp(.5432068*log(t-10.)-1.196254,0.,1.);return c;}
 `;
 
+export const GLSL_OPTICS = `
+float fresnelSchlick(float cosTheta, float F0) {
+  return F0 + (1.0 - F0) * pow(clamp(1.0 - max(cosTheta, 0.0), 0.0, 1.0), 5.0);
+}
+float intersectPlane(vec3 ro, vec3 rd, vec3 p0, vec3 n) {
+  float denom = dot(rd, n);
+  if (abs(denom) < 1e-5) return -1.0;
+  return dot(p0 - ro, n) / denom;
+}
+vec3 chromaticSample(sampler2D tex, vec2 uv, vec2 shift) {
+  return vec3(
+    texture(tex, clamp(uv + shift, 0.0, 1.0)).r,
+    texture(tex, clamp(uv, 0.0, 1.0)).g,
+    texture(tex, clamp(uv - shift, 0.0, 1.0)).b
+  );
+}
+vec3 spectralDispersion(float t) {
+  float x = clamp(t, 0.0, 1.0);
+  vec3 c0 = vec3(0.20, 0.36, 0.72);
+  vec3 c1 = vec3(0.10, 0.72, 0.72);
+  vec3 c2 = vec3(0.38, 0.78, 0.42);
+  vec3 c3 = vec3(0.95, 0.68, 0.22);
+  vec3 c4 = vec3(0.84, 0.26, 0.18);
+  return x < 0.25 ? mix(c0, c1, x * 4.0)
+       : x < 0.50 ? mix(c1, c2, (x - 0.25) * 4.0)
+       : x < 0.75 ? mix(c2, c3, (x - 0.50) * 4.0)
+                  : mix(c3, c4, (x - 0.75) * 4.0);
+}
+float softRectShadow(vec2 uv, vec2 center, vec2 halfExt, float feather) {
+  vec2 q = abs(uv - center) - halfExt;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+  return 1.0 - smoothstep(0.0, max(1e-4, feather), d);
+}
+`;
+
 export const FULLSCREEN_VERT = `precision highp float;
 in vec3 position;
 out vec2 vUv;

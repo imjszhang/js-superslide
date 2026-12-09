@@ -11,7 +11,11 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import { startDevServer } from "./dev-server.js";
-import { analyzeDeckRhythm } from "./oracle.js";
+import {
+  analyzeDeckRhythm,
+  analyzeSceneCraft,
+  analyzeBoundaryContinuity,
+} from "./oracle.js";
 
 function findChromeBinary() {
   const candidates = [
@@ -223,6 +227,51 @@ async function captureScreenshot(cdp, outFile, { format = "png", quality = 86 } 
   fs.writeFileSync(outFile, Buffer.from(data, "base64"));
 }
 
+function saveDataUrlPng(outFile, dataUrl) {
+  if (!dataUrl || !dataUrl.includes(",")) return;
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  fs.writeFileSync(outFile, Buffer.from(base64, "base64"));
+}
+
+function buildSceneCheckpoints(sc) {
+  const beats = sc.beats || [{ dur: 2, delay: 0, hold: 2 }];
+  const b0 = beats[0];
+  const lastIdx = beats.length - 1;
+  const bLast = beats[lastIdx];
+  const lastSettle = (bLast.delay || 0) + bLast.dur + 0.35;
+
+  if (beats.length === 1) {
+    return [0.15, 0.35, 0.55, 0.75, 0.95].map((f) => ({
+      beat: 0,
+      sec: Number(((b0.delay || 0) + b0.dur * f).toFixed(3)),
+      label: `B0 ${(f * 100).toFixed(0)}%`,
+    })).concat([{ beat: 0, sec: Number(lastSettle.toFixed(3)), label: "B0 HOLD" }]);
+  }
+
+  if (beats.length === 2) {
+    return [
+      { beat: 0, sec: Number(((b0.delay || 0) + b0.dur * 0.15).toFixed(3)), label: "B0 15%" },
+      { beat: 0, sec: Number(((b0.delay || 0) + b0.dur * 0.55).toFixed(3)), label: "B0 55%" },
+      { beat: 0, sec: Number(((b0.delay || 0) + b0.dur + 0.25).toFixed(3)), label: "B0 HOLD" },
+      { beat: 1, sec: Number(((bLast.delay || 0) + bLast.dur * 0.25).toFixed(3)), label: "B1 25%" },
+      { beat: 1, sec: Number(((bLast.delay || 0) + bLast.dur * 0.65).toFixed(3)), label: "B1 65%" },
+      { beat: 1, sec: Number(lastSettle.toFixed(3)), label: "B1 HOLD" },
+    ];
+  }
+
+  const midIdx = Math.floor(beats.length / 2);
+  const bMid = beats[midIdx];
+  return [
+    { beat: 0, sec: Number(((b0.delay || 0) + b0.dur * 0.25).toFixed(3)), label: "B0 25%" },
+    { beat: 0, sec: Number(((b0.delay || 0) + b0.dur + 0.2).toFixed(3)), label: "B0 HOLD" },
+    { beat: midIdx, sec: Number(((bMid.delay || 0) + bMid.dur * 0.6).toFixed(3)), label: `B${midIdx} 60%` },
+    { beat: lastIdx, sec: Number(((bLast.delay || 0) + bLast.dur * 0.25).toFixed(3)), label: `B${lastIdx} 25%` },
+    { beat: lastIdx, sec: Number(((bLast.delay || 0) + bLast.dur * 0.65).toFixed(3)), label: `B${lastIdx} 65%` },
+    { beat: lastIdx, sec: Number(lastSettle.toFixed(3)), label: `B${lastIdx} HOLD` },
+  ];
+}
+
 /**
  * Capture thumb-<id>.jpg thumbnails for all slides in a deck.
  */
@@ -317,22 +366,31 @@ export async function runVerify(
     `);
 
     const sceneResults = [];
+    const sceneAuditInputs = [];
     for (let i = 0; i < scenesMeta.length; i++) {
       const sc = scenesMeta[i];
       const errBefore = errors.length;
-      const lastBeat = sc.beats.length - 1;
-      const b = sc.beats[lastBeat];
-      const sec = b.delay + b.dur + 0.35;
+      const checkpoints = buildSceneCheckpoints(sc);
+      const samples = [];
 
-      // Render an early frame first, then the final beat frame, so multi-frame
-      // depth-buffer or stale-FBO bugs are immediately caught during verification.
-      const b0 = sc.beats[0];
-      await browser.cdp.eval(
-        `window.__deck.test.seek(${JSON.stringify(sc.id)}, 0, ${(b0.delay || 0) + b0.dur * 0.35})`
+      await browser.cdp.eval(`window.__deck.test.sheetBegin(3, 2, 480, 270)`);
+      for (let cIdx = 0; cIdx < checkpoints.length; cIdx++) {
+        const cp = checkpoints[cIdx];
+        await browser.cdp.eval(
+          `window.__deck.test.seek(${JSON.stringify(sc.id)}, ${cp.beat}, ${cp.sec})`
+        );
+        const sample = await browser.cdp.eval(
+          `window.__deck.test.sheetCapture(${cIdx}, ${JSON.stringify(cp.label)})`
+        );
+        samples.push({ label: cp.label, ...sample });
+      }
+      const stripDataUrl = await browser.cdp.eval(`window.__deck.test.sheetEnd()`);
+      const stripPath = path.join(
+        targetDir,
+        `scene-${String(i + 1).padStart(2, "0")}-${sc.id}-strip.png`
       );
-      await browser.cdp.eval(
-        `window.__deck.test.seek(${JSON.stringify(sc.id)}, ${lastBeat}, ${sec})`
-      );
+      saveDataUrlPng(stripPath, stripDataUrl);
+
       const legibility = await browser.cdp.eval(
         `window.__deck.test.auditFrame ? window.__deck.test.auditFrame() : null`
       );
@@ -351,6 +409,7 @@ export async function runVerify(
         );
       }
 
+      sceneAuditInputs.push({ id: sc.id, legibility, samples });
       sceneResults.push({
         index: i + 1,
         id: sc.id,
@@ -360,27 +419,113 @@ export async function runVerify(
         perfMs,
         legibility,
         screenshot: pngPath,
+        strip: stripPath,
         newErrors: errors.slice(errBefore),
       });
     }
 
     const transitionResults = [];
+    const boundaryAuditInputs = [];
     for (let i = 1; i < scenesMeta.length; i++) {
+      const prevSc = scenesMeta[i - 1];
       const sc = scenesMeta[i];
       const errBefore = errors.length;
+
+      const prevLastBeat = prevSc.beats.length - 1;
+      const prevB = prevSc.beats[prevLastBeat];
+      const prevSettleSec = (prevB.delay || 0) + prevB.dur + Math.min(1.5, prevB.hold ?? 1.5);
       await browser.cdp.eval(
-        `window.__deck.test.trans(${JSON.stringify(sc.id)}, 0.45)`
+        `window.__deck.test.seek(${JSON.stringify(prevSc.id)}, ${prevLastBeat}, ${prevSettleSec})`
       );
-      const pngPath = path.join(
+      await browser.cdp.eval(`window.__deck.test.sheetBegin(6, 1, 320, 180)`);
+      const aEndSample = await browser.cdp.eval(
+        `window.__deck.test.sheetCapture(0, "A_end")`
+      );
+
+      await browser.cdp.eval(`window.__deck.test.transBegin(${JSON.stringify(sc.id)})`);
+
+      const sampleAt = {};
+      const midPath = path.join(
         targetDir,
-        `trans-${String(i).padStart(2, "0")}-${scenesMeta[i - 1].id}-to-${sc.id}-${sc.enterWith}.png`
+        `trans-${String(i).padStart(2, "0")}-${prevSc.id}-to-${sc.id}-${sc.enterWith}.png`
       );
-      await captureScreenshot(browser.cdp, pngPath, { format: "png" });
+      const sheetStops = [
+        [0.02, null, null],
+        [0.15, 1, "p=0.15"],
+        [0.25, null, null],
+        [0.40, 2, "p=0.40"],
+        [0.50, null, null],
+        [0.65, 3, "p=0.65"],
+        [0.75, null, null],
+        [0.90, 4, "p=0.90"],
+        [0.98, null, null],
+      ];
+
+      let boundaryInfo = null;
+      for (const [prog, cellIdx, cellLabel] of sheetStops) {
+        await browser.cdp.eval(`window.__deck.test.transSeek(${prog})`);
+        if (prog === 0.02) {
+          boundaryInfo = await browser.cdp.eval(
+            `window.__deck.test.auditBoundary(${JSON.stringify(sc.id)})`
+          );
+        }
+        const key = `p${String(Math.round(prog * 100)).padStart(2, "0")}`;
+        if (cellIdx !== null) {
+          sampleAt[key] = await browser.cdp.eval(
+            `window.__deck.test.sheetCapture(${cellIdx}, ${JSON.stringify(cellLabel)})`
+          );
+        } else {
+          sampleAt[key] = await browser.cdp.eval(`window.__deck.test.sampleFrame(96, 54)`);
+        }
+        if (prog === 0.50) {
+          await captureScreenshot(browser.cdp, midPath, { format: "png" });
+        }
+      }
+
+      await browser.cdp.eval(`window.__deck.test.transEnd()`);
+      const bStartSample = await browser.cdp.eval(
+        `window.__deck.test.sheetCapture(5, "B_start")`
+      );
+      const seamDataUrl = await browser.cdp.eval(`window.__deck.test.sheetEnd()`);
+      const seamPath = path.join(
+        targetDir,
+        `seam-${String(i).padStart(2, "0")}-${prevSc.id}-to-${sc.id}-${sc.enterWith}-strip.png`
+      );
+      saveDataUrlPng(seamPath, seamDataUrl);
+
+      const reverseOk = await browser.cdp.eval(
+        `window.__deck.test.reverseSmoke(${JSON.stringify(sc.id)})`
+      );
+
+      boundaryAuditInputs.push({
+        ...(boundaryInfo || {
+          from: prevSc.id,
+          to: sc.id,
+          transition: sc.enterWith,
+          dur: 1,
+          linked: sc.enterWith !== "fade",
+          hasCarryA: false,
+          hasCarryB: false,
+        }),
+        reverseOk,
+        seamStrip: seamPath,
+        samples: {
+          aEnd: aEndSample,
+          p02: sampleAt.p02,
+          p25: sampleAt.p25,
+          p50: sampleAt.p50,
+          p75: sampleAt.p75,
+          p98: sampleAt.p98,
+          bStart: bStartSample,
+        },
+      });
+
       transitionResults.push({
-        from: scenesMeta[i - 1].id,
+        from: prevSc.id,
         to: sc.id,
         transition: sc.enterWith,
-        screenshot: pngPath,
+        screenshot: midPath,
+        seamStrip: seamPath,
         newErrors: errors.slice(errBefore),
       });
     }
@@ -389,6 +534,8 @@ export async function runVerify(
     const legWarnCount = sceneResults.reduce((acc, s) => acc + (s.legibility?.warnCount || 0), 0);
     const legStatus = legFailCount > 0 ? "FAIL" : legWarnCount > 0 ? "WARN" : "PASS";
     const rhythm = analyzeDeckRhythm(scenesMeta, { registeredTransitions });
+    const craft = analyzeSceneCraft(sceneAuditInputs);
+    const continuity = analyzeBoundaryContinuity(boundaryAuditInputs);
 
     const report = {
       deckDir: absDir,
@@ -396,11 +543,15 @@ export async function runVerify(
       gpu,
       glRenderer: glInfo?.renderer || null,
       strict,
-      passed: errors.length === 0 && (!strict || legFailCount === 0),
+      passed:
+        errors.length === 0 &&
+        (!strict || (legFailCount === 0 && continuity.failCount === 0)),
       errorCount: errors.length,
       warningCount: warnings.length,
       legibility: { status: legStatus, failCount: legFailCount, warnCount: legWarnCount },
       rhythm,
+      craft,
+      continuity,
       errors,
       warnings,
       scenes: sceneResults,

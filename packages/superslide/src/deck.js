@@ -31,6 +31,8 @@ import {
 } from "./primitives.js";
 import { createNoopAudio, renderAudioMix } from "./audio/index.js";
 import { fade as defaultFade } from "./transitions/fade.js";
+import { resolveCarryRect } from "./transitions/carry.js";
+import { createStage } from "./stage.js";
 
 export async function createDeck({
   canvas,
@@ -76,6 +78,7 @@ export async function createDeck({
     headless,
     assets: (typeof window !== "undefined" && window.__ASSETS) || {},
     overlay: () => new Overlay(gfx, view),
+    stage: (opts) => createStage(ctx, opts),
     text: (str, opts) => type.block(str, opts),
     sfx: (name, opts) => {
       if (!audio.quiet) audio.hit(name, opts);
@@ -228,7 +231,7 @@ export async function createDeck({
       dur: tr.def.dur * (reverse ? 0.55 : 1),
       speed: 1,
       reverse,
-      linked: trName !== "fade",
+      linked: tr.def.linked ?? (trName !== "fade"),
     };
     if (tr.inst.start) tr.inst.start();
     audio.emit("transition", {
@@ -815,7 +818,7 @@ export async function createDeck({
           dur: tr.def.dur,
           speed: 1,
           reverse: false,
-          linked: trName !== "fade",
+          linked: tr.def.linked ?? (trName !== "fade"),
         };
         if (tr.inst.start) tr.inst.start();
         const dt = 1 / 60;
@@ -824,6 +827,285 @@ export async function createDeck({
         }
         draw();
         trans = null;
+      },
+
+      sampleFrame(w = 96, h = 54) {
+        if (!deck.test._sampleCanvas) {
+          deck.test._sampleCanvas = document.createElement("canvas");
+          deck.test._sampleCtx = deck.test._sampleCanvas.getContext("2d", {
+            willReadFrequently: true,
+          });
+        }
+        const c = deck.test._sampleCanvas;
+        const c2 = deck.test._sampleCtx;
+        if (c.width !== w || c.height !== h) {
+          c.width = w;
+          c.height = h;
+        }
+        c2.clearRect(0, 0, w, h);
+        c2.drawImage(canvas, 0, 0, w, h);
+        const data = c2.getImageData(0, 0, w, h).data;
+        const rgb = new Array(w * h * 3);
+        let sum = 0;
+        let sumSq = 0;
+        let minL = 1;
+        let maxL = 0;
+        const nPx = w * h;
+        for (let i = 0, j = 0; i < nPx; i++, j += 4) {
+          const r = data[j];
+          const g = data[j + 1];
+          const b = data[j + 2];
+          rgb[i * 3] = r;
+          rgb[i * 3 + 1] = g;
+          rgb[i * 3 + 2] = b;
+          const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+          sum += lum;
+          sumSq += lum * lum;
+          if (lum < minL) minL = lum;
+          if (lum > maxL) maxL = lum;
+        }
+        const lumaMean = sum / nPx;
+        const variance = Math.max(0, sumSq / nPx - lumaMean * lumaMean);
+        return {
+          w,
+          h,
+          lumaMean: Number(lumaMean.toFixed(4)),
+          lumaStd: Number(Math.sqrt(variance).toFixed(4)),
+          dynamicRange: Number((maxL - minL).toFixed(4)),
+          rgb,
+        };
+      },
+
+      sheetBegin(cols, rows, cellW = 480, cellH = 270) {
+        if (!deck.test._sheetCanvas) {
+          deck.test._sheetCanvas = document.createElement("canvas");
+          deck.test._sheetCtx = deck.test._sheetCanvas.getContext("2d");
+        }
+        const sc = deck.test._sheetCanvas;
+        const sctx = deck.test._sheetCtx;
+        sc.width = cols * cellW;
+        sc.height = rows * cellH;
+        sctx.fillStyle = "#0b0d10";
+        sctx.fillRect(0, 0, sc.width, sc.height);
+        deck.test._sheetMeta = { cols, rows, cellW, cellH };
+      },
+
+      sheetCapture(cellIndex, label = "") {
+        const meta = deck.test._sheetMeta;
+        const sctx = deck.test._sheetCtx;
+        if (!meta || !sctx) throw new Error("Call sheetBegin() before sheetCapture()");
+        const col = cellIndex % meta.cols;
+        const row = Math.floor(cellIndex / meta.cols);
+        const x = col * meta.cellW;
+        const y = row * meta.cellH;
+        sctx.drawImage(canvas, x, y, meta.cellW, meta.cellH);
+        sctx.strokeStyle = "rgba(255,255,255,0.16)";
+        sctx.lineWidth = 1;
+        sctx.strokeRect(x + 0.5, y + 0.5, meta.cellW - 1, meta.cellH - 1);
+        if (label) {
+          sctx.font = "600 13px ui-monospace, Menlo, monospace";
+          const tw = sctx.measureText(label).width;
+          sctx.fillStyle = "rgba(8, 12, 16, 0.78)";
+          sctx.fillRect(x + 10, y + 10, tw + 16, 24);
+          sctx.fillStyle = "#f1f5f9";
+          sctx.fillText(label, x + 18, y + 26);
+        }
+        return deck.test.sampleFrame(96, 54);
+      },
+
+      sheetEnd() {
+        const sc = deck.test._sheetCanvas;
+        return sc ? sc.toDataURL("image/png") : null;
+      },
+
+      async transBegin(targetSceneId) {
+        paused = true;
+        const idx = scenes.findIndex((sc) => sc.id === targetSceneId);
+        if (idx <= 0) throw new Error(`Cannot transition into scene: ${targetSceneId}`);
+        const fromSlot = slots[idx - 1];
+        const toSlot = slots[idx];
+        await fromSlot.init();
+        await toSlot.init();
+        const prevLastBeat = scenes[idx - 1].beats.length - 1;
+        const bDef = scenes[idx - 1].beats[prevLastBeat];
+        await deck.test.seek(
+          scenes[idx - 1].id,
+          prevLastBeat,
+          (bDef.delay || 0) + bDef.dur + Math.min(1.5, bDef.hold ?? 1.5)
+        );
+        cur = idx - 1;
+        try {
+          captureSnapshot(cur);
+        } catch {}
+        const trName = scenes[idx].enterWith || "fade";
+        const tr = getTransition(trName);
+        toSlot.reset(0);
+        if (toSlot.inst.enter) toSlot.inst.enter(toSlot.s);
+        trans = {
+          from: idx - 1,
+          to: idx,
+          T: tr,
+          name: trName,
+          p: 0,
+          t: 0,
+          dur: tr.def.dur,
+          speed: 1,
+          reverse: false,
+          linked: tr.def.linked ?? (trName !== "fade"),
+        };
+        if (tr.inst.start) tr.inst.start();
+        return {
+          from: fromSlot.def.id,
+          to: toSlot.def.id,
+          transition: trName,
+          dur: tr.def.dur,
+          linked: trans.linked,
+        };
+      },
+
+      transSeek(progress = 0.5) {
+        if (!trans) throw new Error("No active transition; call transBegin() first");
+        const dt = 1 / 60;
+        while (trans && trans.p < progress - 1e-6) {
+          tick(Math.min(dt, (progress - trans.p) * trans.dur + 1e-5));
+        }
+        draw();
+      },
+
+      transEnd() {
+        if (trans) finishTransition();
+        if (cur >= 0) {
+          const dt = 1 / 60;
+          tick(dt);
+          draw();
+        }
+      },
+
+      async auditBoundary(targetSceneId) {
+        const idx = scenes.findIndex((sc) => sc.id === targetSceneId);
+        if (idx <= 0) throw new Error(`Cannot audit boundary: ${targetSceneId}`);
+        const fromSlot = slots[idx - 1];
+        const toSlot = slots[idx];
+        await fromSlot.init();
+        await toSlot.init();
+        const trName = scenes[idx].enterWith || "fade";
+        const tr = getTransition(trName);
+
+        const cA = resolveCarryRect(fromSlot, fromSlot.s, "out", view);
+        const cB = resolveCarryRect(toSlot, toSlot.s, "in", view);
+        const centerDist = Number(
+          Math.hypot(cB.center[0] - cA.center[0], cB.center[1] - cA.center[1]).toFixed(3)
+        );
+        const areaA = Math.max(1e-5, cA.uv[2] * cA.uv[3]);
+        const areaB = Math.max(1e-5, cB.uv[2] * cB.uv[3]);
+        const areaRatio = Number((areaB / areaA).toFixed(3));
+
+        let portal = null;
+        if (trName === "portal-in" || trName === "portal-out") {
+          const hookFn =
+            trName === "portal-in" ? toSlot.inst?.portal?.in : fromSlot.inst?.portal?.out;
+          const hookSlot = trName === "portal-in" ? toSlot : fromSlot;
+          if (typeof hookFn === "function") {
+            try {
+              const pData = hookFn(hookSlot.s);
+              const pts = pData?.c;
+              let validQuad = false;
+              let inViewport = false;
+              if (Array.isArray(pts) && pts.length === 4) {
+                let area2 = 0;
+                let visibleCnt = 0;
+                for (let k = 0; k < 4; k++) {
+                  const [x0, y0] = pts[k];
+                  const [x1, y1] = pts[(k + 1) % 4];
+                  if (Number.isFinite(x0) && Number.isFinite(y0)) {
+                    area2 += x0 * y1 - x1 * y0;
+                    if (Math.abs(x0) <= 1.25 && Math.abs(y0) <= 1.25) visibleCnt++;
+                  }
+                }
+                const quadArea = Math.abs(area2) * 0.5;
+                validQuad = Number.isFinite(quadArea) && quadArea > 0.005;
+                inViewport = visibleCnt >= 3;
+              }
+              portal = {
+                hasPortal: true,
+                validQuad,
+                inViewport,
+                alpha: pData?.a ?? 1,
+              };
+            } catch (err) {
+              portal = { hasPortal: false, validQuad: false, error: err?.message || String(err) };
+            }
+          } else {
+            portal = { hasPortal: false, validQuad: false, inViewport: false };
+          }
+        }
+
+        return {
+          from: fromSlot.def.id,
+          to: toSlot.def.id,
+          transition: trName,
+          dur: tr.def.dur,
+          linked: tr.def.linked ?? (trName !== "fade"),
+          hasCarryA: Boolean(cA.hasHook),
+          hasCarryB: Boolean(cB.hasHook),
+          carryA: { x: Math.round(cA.x), y: Math.round(cA.y), w: Math.round(cA.w), h: Math.round(cA.h) },
+          carryB: { x: Math.round(cB.x), y: Math.round(cB.y), w: Math.round(cB.w), h: Math.round(cB.h) },
+          centerDist,
+          areaRatio,
+          portal,
+        };
+      },
+
+      async reverseSmoke(targetSceneId) {
+        const prevCur = cur;
+        let fromSlot = null;
+        let toSlot = null;
+        try {
+          paused = true;
+          const idx = scenes.findIndex((sc) => sc.id === targetSceneId);
+          if (idx <= 0) return false;
+          fromSlot = slots[idx];
+          toSlot = slots[idx - 1];
+          await fromSlot.init();
+          await toSlot.init();
+          const trName = scenes[idx].enterWith || "fade";
+          const tr = getTransition(trName);
+          cur = idx;
+          fromSlot.reset(0);
+          toSlot.reset(scenes[idx - 1].beats.length - 1, true);
+          trans = {
+            from: idx,
+            to: idx - 1,
+            T: tr,
+            name: trName,
+            p: 0,
+            t: 0,
+            dur: Math.max(0.2, tr.def.dur * 0.55),
+            speed: 1,
+            reverse: true,
+            linked: tr.def.linked ?? (trName !== "fade"),
+          };
+          if (tr.inst.start) tr.inst.start();
+          const dt = 1 / 60;
+          while (trans && trans.p < 0.5) {
+            tick(dt);
+          }
+          draw();
+          return true;
+        } catch {
+          return false;
+        } finally {
+          trans = null;
+          if (fromSlot) {
+            fromSlot.s.exit = 0;
+            fromSlot.s.enter = 1;
+          }
+          if (toSlot) {
+            toSlot.s.exit = 0;
+            toSlot.s.enter = 1;
+          }
+          if (prevCur >= 0) cur = prevCur;
+        }
       },
 
       perf(sceneId, frames = 20) {

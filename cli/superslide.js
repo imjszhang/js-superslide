@@ -91,78 +91,101 @@ function scaffoldNewDeck(name) {
   );
 
   fs.writeFileSync(
+    path.join(dir, "director-bible.md"),
+    `# Director Bible — ${name}
+
+## 1. Physical Medium & Lighting
+- **World Medium**: Sculpted obsidian glass & warm brass studio stage (\`ctx.stage({ ibl: "darkfield" })\`)
+- **Color & Polarity**: Deep slate (\`#090d12\`) -> warm amber accents (\`#f59e0b\`)
+
+## 2. One-Take Transition Graph
+- \`cover\` -> \`stage\`: \`surface-peel\` (\`createSurfaceTransition\` 3D lit sheet peel with cast shadow)
+`
+  );
+
+  fs.writeFileSync(
     path.join(dir, "transitions.js"),
-    `import { createShaderTransition, GLSL_COLOR } from "superslide";
+    `import { createSurfaceTransition } from "superslide";
 
 /**
- * Domain-specific transitions for ${name}.
+ * Domain-specific 3D physical transitions for ${name}.
  * Replace or extend this with motion physics derived from your deck's visual medium.
  */
-export const customSweep = createShaderTransition({
-  dur: 1.35,
-  frag:
-    GLSL_COLOR +
-    \`
-    void main() {
+export const surfacePeel = createSurfaceTransition({
+  dur: 1.5,
+  fov: 36,
+  ambient: 0.38,
+  specStrength: 0.36,
+  shadowStrength: 0.44,
+  backfaceTint: [0.16, 0.19, 0.24],
+  deform: \`
+    void deform(inout vec3 pos, vec2 uv, float p, float asp, vec4 carryA, vec4 carryB, out float alpha) {
       float k = smoothstep(0.0, 1.0, p);
-      float edge = mix(-0.15, 1.15, k);
-      float d = (vUv.x - edge) * uAsp;
-      float band = exp(-d * d * 42.0) * sin(3.14159265 * k);
-      vec3 a = toLin(texture(tA, vUv - vec2(band * 0.008, 0.0)).rgb);
-      vec3 b = toLin(texture(tB, vUv + vec2(band * 0.008, 0.0)).rgb);
-      float m = smoothstep(edge + 0.1, edge - 0.1, vUv.x);
-      vec3 col = mix(a, b, m) + vec3(0.95, 0.65, 0.25) * band * 0.22;
-      o = vec4(toSrgb(clamp(col, 0.0, 1.0)), 1.0);
-    }\`,
+      float hinge = mix(1.04, -0.36, k);
+      float past = max(0.0, uv.x - hinge);
+      float R = 0.36;
+      float theta = past / R;
+      if (past > 0.0) {
+        float arc = min(theta, 3.14159265);
+        float extra = max(0.0, theta - 3.14159265) * R;
+        float xNew = hinge + R * sin(arc) - extra;
+        pos.x += (xNew - uv.x) * 2.0 * asp;
+        pos.z += R * (1.0 - cos(arc));
+      }
+      alpha = 1.0 - smoothstep(0.84, 1.0, k);
+    }
+  \`,
   foley: {
     pad: "air",
     filter: "bandpass",
-    freq: [280, 1400, 420],
+    freq: [260, 1320, 420],
     gain: 0.2,
-    hits: [{ sfx: "tick", at: 0.78, gain: 0.35, bus: "wet" }],
+    hits: [{ sfx: "tick", at: 0.76, gain: 0.32, bus: "wet" }],
   },
 });
 
 export const CUSTOM_TRANSITIONS = {
-  "custom-sweep": customSweep,
+  "surface-peel": surfacePeel,
 };
 `
   );
 
   fs.writeFileSync(
     path.join(dir, "scenes", "cover.js"),
-    `import { clamp, ease, GLSL_COLOR, GLSL_NOISE } from "superslide";
+    `import { clamp, cue, ease, GLSL_COLOR, GLSL_NOISE } from "superslide";
 
 export const cover = {
   id: "cover",
   title: ${JSON.stringify(name)},
   enterWith: "fade",
   hud: { color: "#94a3b8", font: "monoMed", alpha: 0.8 },
-  beats: [{ dur: 1.8, hold: 3.6 }],
+  beats: [{ dur: 2.2, hold: 2.0, page: "01" }],
   notes: [
-    "Opening custom Layer 1 scene. Replace this placeholder surface with your domain visual world.",
+    "Opening Layer 1 scene. Keep screen copy to <= 22-40 characters and place full narration here in notes[].",
   ],
   create(ctx) {
     const bgPass = ctx.gfx.pass(
       GLSL_COLOR +
         GLSL_NOISE +
         \`
+        uniform float uPulse;
         void main() {
           float asp = uRes.x / max(uRes.y, 1.0);
-          vec2 d = (vUv - 0.5) * vec2(asp, 1.0);
+          vec2 d = (vUv - vec2(0.5 + sin(uTime * 0.35) * 0.06, 0.48)) * vec2(asp, 1.0);
           float r = length(d);
-          vec3 col = mix(vec3(0.06, 0.055, 0.05), vec3(0.015, 0.014, 0.013), smoothstep(0.0, 0.9, r));
-          col += vec3(0.95, 0.62, 0.2) * exp(-r * 3.8) * 0.08;
-          col += (hash12(gl_FragCoord.xy + fract(uTime) * 31.0) - 0.5) * 0.015;
+          vec3 col = mix(vec3(0.07, 0.08, 0.11), vec3(0.012, 0.015, 0.022), smoothstep(0.0, 0.95, r));
+          float ring = exp(-abs(r - (0.18 + uPulse * 0.28)) * 22.0);
+          col += vec3(0.95, 0.62, 0.2) * (exp(-r * 3.4) * 0.10 + ring * 0.22);
+          col += (hash12(gl_FragCoord.xy + fract(uTime) * 31.0) - 0.5) * 0.014;
           o = vec4(toSrgb(clamp(col, 0.0, 1.0)), 1.0);
         }\`,
-      {}
+      { uPulse: 0 }
     );
 
     const ov = ctx.overlay();
-    const kicker = ctx.text("DOMAIN VISUAL WORLD · CUSTOM DECK", {
+    const kicker = ctx.text("01 · CINEMA STAGE", {
       x: 960,
-      y: 320,
+      y: 330,
       size: 24,
       font: "monoMed",
       color: "#f59e0b",
@@ -170,54 +193,47 @@ export const cover = {
       valign: "middle",
       tracking: 0.14,
     });
-    const headline = ctx.text(${JSON.stringify(name + ".\nInvent Your Medium.")}, {
+    const headline = ctx.text(${JSON.stringify(name)}, {
       x: 960,
-      y: 495,
-      size: 84,
+      y: 500,
+      size: 96,
       font: "displayBold",
       color: "#f8fafc",
       align: "center",
       valign: "middle",
-      leading: 1.12,
+      leading: 1.1,
       maxWidth: 1400,
     });
-    const subtitle = ctx.text(
-      "Edit transitions.js and scenes/ to craft domain-native shaders, motion, and audio.",
-      {
-        x: 960,
-        y: 710,
-        size: 30,
-        font: "text",
-        color: "#cbd5e1",
-        align: "center",
-        valign: "middle",
-        maxWidth: 1200,
-      }
-    );
     const marker = new ctx.FocusMarker({
       style: "corners",
       color: "#f59e0b",
       corner: 24,
       line: 2.4,
     });
-    ov.add(kicker, headline, subtitle, marker);
+    ov.add(kicker, headline, marker);
 
     return {
       carry: () => headline,
       update(s) {
+        const qOut = s.exit || 0;
+        const p0 = cue(s, 0, 0.0, 2.0, ease.out3);
         bgPass.u.uTime.value = s.t;
-        kicker.show(clamp(s.p[0] * 1.8), { style: "fade" });
-        headline.show(s.p[0], {
+        bgPass.u.uPulse.value = p0;
+        kicker.show(cue(s, 0, 0.1, 1.0, ease.out3), { style: "fade", q: qOut });
+        headline.show(cue(s, 0, 0.2, 1.5, ease.lin), {
           by: "glyph",
           stagger: 0.35,
+          q: qOut,
           style(g, out, { tin, ei, eo }) {
             out.dy = (1 - ei) * 36 - eo * 28;
             out.blur = (1 - ei + eo) * g.size * 0.18;
             out.alpha = tin * (1 - eo);
           },
         });
-        subtitle.show(clamp(s.p[0] * 1.4 - 0.35), { style: "fade", by: "word", stagger: 0.25 });
-        marker.around(headline, 28).appear(ease.out3(clamp((s.p[0] - 0.35) * 2.0)));
+        marker
+          .around(headline, 30)
+          .appear(cue(s, 0, 0.7, 1.0, ease.out3))
+          .alpha(clamp(p0 * 1.6 - 0.4) * (1 - qOut));
       },
       render(out) {
         bgPass.render(out);
@@ -225,6 +241,8 @@ export const cover = {
       },
       dispose() {
         bgPass.dispose();
+        kicker.dispose();
+        headline.dispose();
         marker.dispose();
       },
     };
@@ -235,84 +253,128 @@ export const cover = {
 
   fs.writeFileSync(
     path.join(dir, "scenes", "stage.js"),
-    `import { clamp, ease, invLerp, spring } from "superslide";
+    `import * as THREE from "three";
+import { clamp, cue, ease, handFloat, lerp } from "superslide";
 
 export const stage = {
   id: "stage",
   title: "Spatial Stage",
-  enterWith: "custom-sweep",
+  enterWith: "surface-peel",
   hud: { color: "#94a3b8", font: "monoMed", alpha: 0.8 },
   beats: [
-    { dur: 1.0, hold: 1.4 },
-    { dur: 1.6, hold: 3.8 },
+    { dur: 2.0, hold: 1.2, page: "02" },
+    { dur: 3.4, hold: 4.4, page: "02A" },
   ],
   notes: [
-    "Entered via custom-sweep from transitions.js. Demonstrates FocusMarker.chase across elements.",
+    "Entered via 3D surface-peel from transitions.js onto a lit ctx.stage() with procedural studio IBL and soft shadows.",
+    "Beat 2 orbits the camera and shifts focus while FocusMarker frames the spatial thesis.",
   ],
   create(ctx) {
+    const stg = ctx.stage({
+      fov: 38,
+      ibl: "darkfield",
+      shadows: true,
+      fog: { color: 0x070b10, density: 0.05 },
+    });
+
     const bgPass = ctx.gfx.pass(
       \`
       void main() {
-        vec3 col = mix(vec3(0.03, 0.04, 0.07), vec3(0.015, 0.02, 0.035), vUv.y);
+        vec3 col = mix(vec3(0.025, 0.035, 0.055), vec3(0.008, 0.012, 0.02), vUv.y);
         o = vec4(col, 1.0);
       }\`,
       {}
     );
 
+    const floorGeo = new THREE.PlaneGeometry(18, 12);
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x0d131c, roughness: 0.85, metalness: 0.1 });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -1.25;
+    floor.receiveShadow = true;
+
+    const knotGeo = new THREE.TorusKnotGeometry(0.78, 0.24, 128, 24);
+    const knotMat = new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8,
+      roughness: 0.16,
+      metalness: 0.25,
+      clearcoat: 1.0,
+      envMapIntensity: 1.8,
+    });
+    const knot = new THREE.Mesh(knotGeo, knotMat);
+    knot.castShadow = true;
+    stg.add(floor, knot);
+
     const ov = ctx.overlay();
-    const heading = ctx.text("Build Beyond Templates", {
-      x: 180,
-      y: 220,
-      size: 64,
+    const kicker = ctx.text("02 · NATIVE 3D STAGE", {
+      x: 160,
+      y: 130,
+      size: 24,
+      font: "monoMed",
+      color: "#38bdf8",
+      tracking: 0.12,
+    });
+    const heading = ctx.text("Invent Your Medium.", {
+      x: 160,
+      y: 780,
+      size: 84,
       font: "displayBold",
       color: "#f8fafc",
-      maxWidth: 1300,
-    });
-    const itemA = ctx.text("01 / Custom Shader Transitions", {
-      x: 180,
-      y: 440,
-      size: 38,
-      font: "textMed",
-      color: "#e2e8f0",
-      maxWidth: 900,
-    });
-    const itemB = ctx.text("02 / Deterministic Physics & Audio", {
-      x: 180,
-      y: 570,
-      size: 38,
-      font: "textMed",
-      color: "#e2e8f0",
-      maxWidth: 900,
+      maxWidth: 1200,
     });
     const marker = new ctx.FocusMarker({
       style: "underline",
       color: "#38bdf8",
       line: 3.0,
     });
-    ov.add(heading, itemA, itemB, marker);
+    ov.add(kicker, heading, marker);
 
     return {
-      carry: () => itemA,
-      update(s) {
-        const k0 = spring(Math.max(0, s.p[0] * 1.6), 0.72, 16);
-        heading.y = 220 + (1 - k0) * 24;
-        heading.show(s.p[0], { style: "rise", by: "word", stagger: 0.3 });
-        itemA.show(invLerp(0.25, 0.9, s.p[0]), { style: "fade" });
-        itemB.show(invLerp(0.45, 1.0, s.p[0]), { style: "fade" });
-
-        marker
-          .chase(s.p[1], [
-            { t: 0, target: itemA, pad: 12 },
-            { t: 0.55, target: itemB, pad: 12 },
-          ])
-          .alpha(ease.out3(clamp(s.p[0] * 1.8 - 0.3)));
+      carry: () => heading,
+      resize() {
+        stg.resize();
       },
-      render(out) {
-        bgPass.render(out);
+      update(s) {
+        const qOut = s.exit || 0;
+        const p0 = cue(s, 0, 0.0, 1.8, ease.out3);
+        const p1 = cue(s, 1, 0.0, 3.0, ease.io3);
+        const settle = 1 - cue(s, 1, 2.6, 1.0, ease.io3);
+
+        knot.position.set(lerp(0.6, 1.15, p1), lerp(-0.15, 0.18, p0), 0);
+        knot.rotation.set(0.35 + p1 * 0.9, -0.6 + p0 * 0.8 + p1 * 1.4, 0.2);
+
+        stg.look({
+          x: lerp(-1.2, 0.85, p1),
+          y: lerp(1.3, 0.75, p1),
+          z: lerp(5.4, 4.6, p1),
+          target: [0.7, 0.0, 0],
+          mouse: s.mouse,
+          float: handFloat(s.t, { weight: settle * (1 - qOut) }),
+        });
+
+        kicker.show(cue(s, 0, 0.15, 1.0, ease.out3), { style: "fade", q: qOut });
+        heading.show(cue(s, 0, 0.3, 1.4, ease.out3), { style: "rise", by: "word", stagger: 0.3, q: qOut });
+        marker
+          .around(heading, 14)
+          .appear(cue(s, 1, 0.2, 1.0, ease.out3))
+          .alpha(clamp(p1 * 1.8) * (1 - qOut));
+      },
+      render(out, s) {
+        stg.render(out, s, {
+          bgPass,
+          post: { exposure: 1.08, bloom: 0.22, threshold: 0.85, vignette: 0.22, aperture: 0.24, focusDist: 4.8 },
+        });
         ov.render(out);
       },
       dispose() {
+        stg.dispose();
         bgPass.dispose();
+        floorGeo.dispose();
+        floorMat.dispose();
+        knotGeo.dispose();
+        knotMat.dispose();
+        kicker.dispose();
+        heading.dispose();
         marker.dispose();
       },
     };
@@ -452,8 +514,9 @@ async function main() {
       const legInfo = sc.legibility
         ? ` | text=${legSt}(${sc.legibility.blockCount})`
         : "";
+      const stripStr = sc.strip ? ` + ${path.basename(sc.strip)}` : "";
       console.log(
-        `  [${st}] #${sc.index} ${sc.id.padEnd(12)} | enter=${sc.enterWith.padEnd(10)} | beats=${sc.beats} | perf=${sc.perfMs}ms${legInfo} | ${path.basename(sc.screenshot)}`
+        `  [${st}] #${sc.index} ${sc.id.padEnd(12)} | enter=${sc.enterWith.padEnd(14)} | beats=${sc.beats} | perf=${sc.perfMs}ms${legInfo} | ${path.basename(sc.screenshot)}${stripStr}`
       );
       if (sc.legibility?.issues?.length) {
         for (const iss of sc.legibility.issues) {
@@ -463,9 +526,17 @@ async function main() {
     }
     console.log("\nTransitions:");
     for (const tr of report.transitions) {
-      const st = tr.newErrors.length ? "FAIL" : "OK  ";
+      const bCont = report.continuity?.boundaries?.find(
+        (b) => b.from === tr.from && b.to === tr.to
+      );
+      const hasContFail = bCont?.issues?.some((x) => x.level === "FAIL");
+      const st = tr.newErrors.length || (report.strict && hasContFail) ? "FAIL" : "OK  ";
+      const contStr = bCont
+        ? ` | seamIn=${bCont.seamInDiff} seamOut=${bCont.seamOutDiff} score=${bCont.score}/100`
+        : "";
+      const seamFile = tr.seamStrip ? ` + ${path.basename(tr.seamStrip)}` : "";
       console.log(
-        `  [${st}] ${tr.from} -> ${tr.to} (${tr.transition}) | ${path.basename(tr.screenshot)}`
+        `  [${st}] ${tr.from} -> ${tr.to} (${tr.transition})${contStr} | ${path.basename(tr.screenshot)}${seamFile}`
       );
     }
     if (report.rhythm) {
@@ -476,12 +547,28 @@ async function main() {
       );
       for (const w of r.warnings) console.log(`  [WARN] ${w}`);
     }
+    if (report.craft) {
+      console.log(`\nCraft [${report.craft.status}]:`);
+      for (const w of report.craft.warnings) console.log(`  [WARN] ${w}`);
+    }
+    if (report.continuity) {
+      const c = report.continuity;
+      console.log(
+        `\nOne-Take Continuity [${c.status}]: avgScore=${c.avgScore}/100 · fail=${c.failCount} · warn=${c.warnCount}`
+      );
+      for (const iss of c.issues) {
+        console.log(`  [${iss.level}] ${iss.boundary} (${iss.transition}) ${iss.code}: ${iss.detail}`);
+      }
+    }
     if (!report.passed) {
       if (report.errors.length) {
         console.error("\nErrors detected:\n  - " + report.errors.join("\n  - "));
       }
       if (report.strict && report.legibility.failCount > 0) {
         console.error(`\nStrict legibility gate failed (${report.legibility.failCount} FAIL issue(s)).`);
+      }
+      if (report.strict && report.continuity?.failCount > 0) {
+        console.error(`\nStrict One-Take continuity gate failed (${report.continuity.failCount} FAIL issue(s)).`);
       }
       process.exitCode = 1;
     }

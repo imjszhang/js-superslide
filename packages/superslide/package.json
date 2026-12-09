@@ -24,7 +24,8 @@
     "./transitions": "./src/transitions/index.js",
     "./audio": "./src/audio/index.js",
     "./recipes": "./src/recipes/index.js",
-    "./glsl": "./src/glsl.js"
+    "./glsl": "./src/glsl.js",
+    "./stage": "./src/stage.js"
   },
   "peerDependencies": {
     "three": ">=0.170.0"

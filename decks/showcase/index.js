@@ -61,7 +61,7 @@ const horizonSweep = createShaderTransition({
       vec3 a = toLin(texture(tA, vUv + vec2(0.0, band * 0.012)).rgb);
       vec3 b = toLin(texture(tB, vUv - vec2(0.0, band * 0.012)).rgb);
       float m = smoothstep(sweep - 0.12, sweep + 0.12, vUv.y);
-      vec3 col = mix(b, a, m) + vec3(1.0, 0.62, 0.28) * band * 0.28;
+      vec3 col = mix(a, b, m) + vec3(1.0, 0.62, 0.28) * band * 0.28;
       o = vec4(toSrgb(clamp(col, 0.0, 1.0)), 1.0);
     }`,
   foley: {

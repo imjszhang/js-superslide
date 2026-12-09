@@ -77,6 +77,8 @@ export function createGfx(canvas, { headless = false } = {}) {
   renderer.autoClear = false;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.debug.checkShaderErrors = true;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const gl = renderer.getContext();
   gl.getExtension("EXT_color_buffer_float");
@@ -334,6 +336,55 @@ export function createGfx(canvas, { headless = false } = {}) {
     }
   );
 
+  let dofRt = null;
+  let dofPass = null;
+  function ensureDof() {
+    if (dofRt) return;
+    const prevOwner = gfx.owner;
+    gfx.owner = null;
+    dofRt = gfx.target({ type: THREE.HalfFloatType });
+    gfx.owner = prevOwner;
+    dofPass = gfx.pass(
+      `
+      uniform sampler2D tA, tDepth;
+      uniform float uFocus, uAper, uMaxBlur, uNear, uFar;
+      float linearDepth(vec2 uv) {
+        float d = texture(tDepth, clamp(uv, 0.0, 1.0)).r;
+        float zNdc = d * 2.0 - 1.0;
+        return (2.0 * uNear * uFar) / max(1e-5, uFar + uNear - zNdc * (uFar - uNear));
+      }
+      float cocOf(float z) {
+        return clamp(abs(z - uFocus) / max(0.25, uFocus) * uAper, 0.0, 1.0);
+      }
+      void main() {
+        float asp = uRes.x / max(uRes.y, 1.0);
+        float z0 = linearDepth(vUv);
+        float coc0 = cocOf(z0);
+        vec3 baseCol = texture(tA, vUv).rgb;
+        if (coc0 * uMaxBlur < 0.0005) {
+          o = vec4(baseCol, 1.0);
+          return;
+        }
+        vec3 acc = baseCol;
+        float wSum = 1.0;
+        float rad = coc0 * uMaxBlur;
+        for (int i = 0; i < 12; i++) {
+          float fi = float(i);
+          float r = sqrt((fi + 0.5) / 12.0) * rad;
+          float ang = fi * 2.39996323;
+          vec2 uv = clamp(vUv + vec2(cos(ang) / asp, sin(ang)) * r, 0.0, 1.0);
+          float z = linearDepth(uv);
+          float coc = cocOf(z);
+          float w = z >= z0 - 0.15 ? 1.0 : smoothstep(0.0, 1.0, coc);
+          acc += texture(tA, uv).rgb * w;
+          wSum += w;
+        }
+        o = vec4(acc / wSum, 1.0);
+      }`,
+      { tA: null, tDepth: null, uFocus: 5.0, uAper: 0.0, uMaxBlur: 0.012, uNear: 0.1, uFar: 60.0 }
+    );
+  }
+
   gfx.post = (src, out, opts = {}) => {
     const {
       exposure = 1,
@@ -351,11 +402,31 @@ export function createGfx(canvas, { headless = false } = {}) {
       gain = [1, 1, 1],
       fade = 0,
       fadeColor = [0, 0, 0],
+      depth = null,
+      focusDist = 5.0,
+      aperture = 0,
+      maxBlur = 0.012,
+      camNear = 0.1,
+      camFar = 60.0,
       time = 0,
     } = opts;
 
+    let gradedSrc = src;
+    if (depth && aperture > 1e-4) {
+      ensureDof();
+      dofPass.u.tA.value = src.texture;
+      dofPass.u.tDepth.value = depth;
+      dofPass.u.uFocus.value = focusDist;
+      dofPass.u.uAper.value = aperture;
+      dofPass.u.uMaxBlur.value = maxBlur;
+      dofPass.u.uNear.value = camNear;
+      dofPass.u.uFar.value = camFar;
+      dofPass.render(dofRt);
+      gradedSrc = dofRt;
+    }
+
     if (bloom > 0) {
-      let cur = src;
+      let cur = gradedSrc;
       for (let i = 0; i < BLOOM_MIPS; i++) {
         bloomDown.u.tA.value = cur.texture;
         bloomDown.u.uPx.value.set(1 / cur.width, 1 / cur.height);
@@ -376,7 +447,7 @@ export function createGfx(canvas, { headless = false } = {}) {
     }
 
     const u = postPass.u;
-    u.tA.value = src.texture;
+    u.tA.value = gradedSrc.texture;
     u.tB.value = upTargets[0].texture;
     u.uExp.value = exposure;
     u.uBloom.value = (bloom / BLOOM_MIPS) * 1.6;

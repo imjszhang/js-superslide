@@ -7,6 +7,9 @@ import {
   analyzePcm16Stereo,
   parseWavPcm16,
   evaluateVideoOracle,
+  computeRgbDiff,
+  analyzeSceneCraft,
+  analyzeBoundaryContinuity,
 } from "../cli/oracle.js";
 
 test("analyzeDeckRhythm warns on uniform all-fade decks and passes varied decks", () => {
@@ -150,4 +153,96 @@ test("evaluateVideoOracle flags clipped audio as FAIL and high-motion unblurred 
   const silent = evaluateVideoOracle({ videoPath: "silent.mp4", fps: 30, diffs, audio: null });
   assert.equal(silent.passed, true);
   assert.equal(silent.legs.find((l) => l.name === "audio").status, "SKIP");
+});
+
+test("analyzeSceneCraft detects prose overload, flat scale, left-split monotony, and stagnant scenes", () => {
+  const mkRgb = (v) => new Array(30).fill(v);
+  const pptCraft = analyzeSceneCraft([
+    {
+      id: "s1",
+      legibility: {
+        blockCount: 3,
+        craft: { totalChars: 92, maxBlockLines: 4, scaleRatio: 1.8, textCentroid: [0.31, 0.5] },
+      },
+      samples: [
+        { lumaMean: 0.1, rgb: mkRgb(20) },
+        { lumaMean: 0.1, rgb: mkRgb(20) },
+        { lumaMean: 0.1, rgb: mkRgb(20) },
+      ],
+    },
+    {
+      id: "s2",
+      legibility: {
+        blockCount: 2,
+        craft: { totalChars: 48, maxBlockLines: 3, scaleRatio: 3.4, textCentroid: [0.29, 0.48] },
+      },
+      samples: [
+        { lumaMean: 0.1, rgb: mkRgb(10) },
+        { lumaMean: 0.3, rgb: mkRgb(70) },
+        { lumaMean: 0.5, rgb: mkRgb(130) },
+      ],
+    },
+  ]);
+
+  assert.equal(pptCraft.status, "WARN");
+  assert.ok(pptCraft.warnings.some((w) => w.includes("heavy screen prose")));
+  assert.ok(pptCraft.warnings.some((w) => w.includes("flat typographic scale")));
+  assert.ok(pptCraft.warnings.some((w) => w.includes("almost no visual change")));
+  assert.ok(pptCraft.warnings.some((w) => w.includes("left-column PPT split")));
+});
+
+test("analyzeBoundaryContinuity enforces seamless entry/exit, valid portals, and smooth mid transitions", () => {
+  const rgb = (v) => new Array(30).fill(v);
+  assert.equal(computeRgbDiff(rgb(0), rgb(255)), 1);
+
+  const smooth = analyzeBoundaryContinuity([
+    {
+      from: "a",
+      to: "b",
+      transition: "glass-peel",
+      dur: 1.6,
+      linked: true,
+      hasCarryA: true,
+      hasCarryB: true,
+      reverseOk: true,
+      samples: {
+        aEnd: { lumaMean: 0.15, rgb: rgb(30) },
+        p02: { lumaMean: 0.16, rgb: rgb(32) },
+        p25: { lumaMean: 0.32, rgb: rgb(78) },
+        p50: { lumaMean: 0.52, rgb: rgb(130) },
+        p75: { lumaMean: 0.72, rgb: rgb(180) },
+        p98: { lumaMean: 0.85, rgb: rgb(216) },
+        bStart: { lumaMean: 0.86, rgb: rgb(219) },
+      },
+    },
+  ]);
+  assert.equal(smooth.status, "PASS");
+  assert.equal(smooth.avgScore, 100);
+
+  const broken = analyzeBoundaryContinuity([
+    {
+      from: "a",
+      to: "b",
+      transition: "portal-in",
+      dur: 2.5,
+      linked: true,
+      portal: { hasPortal: true, validQuad: false },
+      reverseOk: false,
+      samples: {
+        aEnd: { lumaMean: 0.1, rgb: rgb(20) },
+        p02: { lumaMean: 0.8, rgb: rgb(210) },
+        p25: { lumaMean: 0.8, rgb: rgb(210) },
+        p50: { lumaMean: 0.8, rgb: rgb(210) },
+        p75: { lumaMean: 0.8, rgb: rgb(210) },
+        p98: { lumaMean: 0.8, rgb: rgb(210) },
+        bStart: { lumaMean: 0.2, rgb: rgb(40) },
+      },
+    },
+  ]);
+  assert.equal(broken.status, "FAIL");
+  assert.equal(broken.failCount, 4);
+  assert.ok(broken.issues.some((i) => i.code === "SEAM_POP_IN"));
+  assert.ok(broken.issues.some((i) => i.code === "SEAM_POP_OUT"));
+  assert.ok(broken.issues.some((i) => i.code === "INVALID_PORTAL_QUAD"));
+  assert.ok(broken.issues.some((i) => i.code === "REVERSE_ERROR"));
 });

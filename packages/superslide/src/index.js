@@ -7,6 +7,7 @@ export * from "./motion.js";
 export * from "./glsl.js";
 export * from "./fonts.js";
 export { createGfx } from "./gfx.js";
+export { createStage } from "./stage.js";
 export { createTypography } from "./text.js";
 export { createViewport, Overlay } from "./viewport.js";
 export {

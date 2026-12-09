@@ -233,3 +233,20 @@ export function planShutterSteps(dt, { shutter = 0.5, samples = 6 } = {}) {
   const gap = Math.max(0, frameDt - subDt * n);
   return { subSteps, gap, scale: 1 / n, samples: n, shutter: frac };
 }
+
+/**
+ * Pure eased window inside an absolute or beat-local timestamp `t` (seconds).
+ */
+export function timelineWindow(t, startSec, durSec, easeFn = ease.io3) {
+  const raw = clamp((t - startSec) / Math.max(1e-4, durSec));
+  return easeFn(raw);
+}
+
+/**
+ * Beat-relative second-accurate cue window using `s.at(beatIdx)`.
+ * Encourages delay-before-read choreography instead of uniform beat 0..1 fades.
+ */
+export function cue(s, beatIdx, startSec, durSec, easeFn = ease.io3) {
+  const t = typeof s?.at === "function" ? s.at(beatIdx) : (s?.t ?? 0);
+  return timelineWindow(t, startSec, durSec, easeFn);
+}

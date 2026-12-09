@@ -30,6 +30,7 @@
     "packages/*"
   ],
   "scripts": {
+    "test": "node --test test/*.test.js",
     "dev": "node cli/superslide.js dev decks/showcase",
     "build": "node cli/superslide.js build decks/showcase",
     "verify": "node cli/superslide.js verify decks/showcase",

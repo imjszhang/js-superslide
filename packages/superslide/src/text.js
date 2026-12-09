@@ -679,14 +679,16 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
     }
   }
 
+  function plainRawText(content) {
+    return typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((sp) => String(sp?.t ?? "")).join("")
+        : "";
+  }
+
   function plainSnippet(content) {
-    const raw =
-      typeof content === "string"
-        ? content
-        : Array.isArray(content)
-          ? content.map((sp) => String(sp?.t ?? "")).join("")
-          : "";
-    const clean = raw.replace(/\s+/g, " ").trim();
+    const clean = plainRawText(content).replace(/\s+/g, " ").trim();
     return clean.length > 48 ? clean.slice(0, 45) + "..." : clean;
   }
 
@@ -769,23 +771,42 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
         const cx = bx.x + bx.w * 0.5;
         const cy = bx.y + bx.h * 0.5;
         const em = Math.max(1, b._minGlyphSize || b.o.size);
+        const maxEm = Math.max(
+          em,
+          b.glyphs.reduce((acc, g) => Math.max(acc, g.size || 0), b.o.size || 1)
+        );
         const pc = proj(cx, cy);
         const pr = proj(cx + em, cy);
         const pu = proj(cx, cy - em);
         const emW = behindCamera ? 0 : Math.hypot(pr.x - pc.x, pr.y - pc.y);
         const emH = behindCamera ? 0 : Math.hypot(pu.x - pc.x, pu.y - pc.y);
         const px = Number(emH.toFixed(1));
+        const maxPx = Number((emH * (maxEm / em)).toFixed(1));
         const squash = behindCamera
           ? 0
           : Number((Math.min(emW, emH) / Math.max(1e-4, Math.max(emW, emH))).toFixed(3));
         const inFrame =
           !behindCamera && x0 >= -2 && y0 >= -2 && x1 <= baseW + 2 && y1 <= baseH + 2;
 
+        const rawStr = plainRawText(b.text);
+        const chars = rawStr.replace(/\s+/g, "").length;
+        const lineCnt = b.lines?.length || 1;
+        const wordCnt = b.words || 0;
+        const areaRatio = behindCamera
+          ? 0
+          : Number(((Math.max(0, x1 - x0) * Math.max(0, y1 - y0)) / (baseW * baseH)).toFixed(4));
+
         const info = {
           text: plainSnippet(b.text),
           is3D: b._is3D,
           px,
+          maxPx,
           squash,
+          chars,
+          lines: lineCnt,
+          words: wordCnt,
+          areaRatio,
+          center: behindCamera ? null : [Math.round((x0 + x1) * 0.5), Math.round((y0 + y1) * 0.5)],
           inFrame,
           box: behindCamera
             ? null
@@ -845,8 +866,45 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
         items.push(info);
       }
 
+      let totalChars = 0;
+      let maxBlockChars = 0;
+      let maxBlockLines = 0;
+      let minPxAll = Infinity;
+      let maxPxAll = 0;
+      let totalArea = 0;
+      let weightSum = 0;
+      let cxSum = 0;
+      let cySum = 0;
+      for (const it of items) {
+        totalChars += it.chars;
+        if (it.chars > maxBlockChars) maxBlockChars = it.chars;
+        if (it.lines > maxBlockLines) maxBlockLines = it.lines;
+        if (it.px > 0 && it.px < minPxAll) minPxAll = it.px;
+        if (it.maxPx > maxPxAll) maxPxAll = it.maxPx;
+        totalArea += it.areaRatio;
+        if (it.center) {
+          const w = Math.max(0.0005, it.areaRatio);
+          weightSum += w;
+          cxSum += it.center[0] * w;
+          cySum += it.center[1] * w;
+        }
+      }
+
+      const craft = {
+        totalChars,
+        maxBlockChars,
+        maxBlockLines,
+        scaleRatio: items.length >= 2 && Number.isFinite(minPxAll)
+          ? Number((maxPxAll / Math.max(1, minPxAll)).toFixed(2))
+          : null,
+        textCentroid: weightSum > 0
+          ? [Number((cxSum / weightSum / baseW).toFixed(3)), Number((cySum / weightSum / baseH).toFixed(3))]
+          : null,
+        textAreaRatio: Number(Math.min(1, totalArea).toFixed(4)),
+      };
+
       const status = failCount > 0 ? "FAIL" : warnCount > 0 ? "WARN" : "PASS";
-      return { status, blockCount: items.length, failCount, warnCount, issues, blocks: items };
+      return { status, blockCount: items.length, failCount, warnCount, issues, blocks: items, craft };
     },
     refresh() {
       for (const b of blocks) {

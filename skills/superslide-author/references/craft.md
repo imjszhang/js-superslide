@@ -1,124 +1,101 @@
-# SuperSlide Craft & Direction Standards
+# SuperSlide Cinema Craft & Direction Standards
 
-These guidelines help agents **invent domain-native motion worlds** rather than assembling generic animated slide templates.
+These guidelines steer authoring away from generic animated slide decks toward **domain-native 3D visual storytelling with One-Take continuity**.
 
 ---
 
-## 1. Orthogonal Design Axes (Combine Across Axes, Not From One Template)
+## 1. Anti-PPT Hard Ceilings (Enforced by `verify --strict`)
 
-Before writing a line of scene code, make independent choices across these 5 axes so the deck belongs exclusively to its subject:
+1. **Screen Copy Budget**: Keep visible copy per slide ≤ 25 CJK chars or ≤ 18 English words (up to 65 chars hard ceiling before `PROSE_OVERLOAD`). Move nuanced reasoning and examples into spoken `notes[]`.
+2. **Typographic Scale Contrast**: Maintain `maxFontSize / minFontSize ≥ 3.0×` (`96–180px` focal statement vs `24–28px` vernier labels/HUD) so hierarchy reads instantaneously even at thumbnail scale (`FLAT_TYPE_SCALE` fires below `2.2×`).
+3. **No Consecutive Left-Text Splits**: Let 3D stages (`ctx.stage()`), simulations (`gfx.pingPong()`), and shaders occupy **100% of the canvas**, floating concise titles over deliberate negative space rather than repeating left-40% text columns (`PPT_SPLIT_MONOTONY`).
+4. **Animate Before You Speak (`cue()` + `delay`)**: Trigger physical geometry/light transformations in the first `0.4–2.5s` of a beat, then let the minimal statement resolve into place—and preserve calm reading holds (`stillness windows`).
 
-| Axis | Examples of Distinct Choices (Pick or Invent) |
+---
+
+## 2. Orthogonal Design Axes
+
+Choose independently across all 5 axes before coding:
+
+| Axis | Cinema Choices |
 |---|---|
-| **1. Physical Medium & Surface** | Microscope darkfield slide · Translucent drafting vellum · Phosphor CRT oscilloscope · Matte ceramic relief · Optical glass bench · Letterpress cotton stock · Lithography mask |
-| **2. Spatial Camera & Depth** | Locked orthographic specimen view · Shallow-DOF macro push · Parallax glass layers · Orbital inspection rig · Isometric architectural cut |
-| **3. Custom Glyph Kinematics** | Optical de-blur rack focus · Spring overshoot settle · Staggered type-register snap · Horizontal shear drift · Radial scale bloom (`TextBlock.show(p, { style: fn })`) |
-| **4. Custom Transition Physics** | Chromatic prism wipe · Depth-plane rack dissolve · Scanline shutter sweep · Thermal/ink diffusion · Aperture iris · Spatial 3D `portal-in` (`createShaderTransition` / `createCompositeTransition`) |
-| **5. Acoustic Palette** | Tactile mechanical (`tick`, `click`, `snap`, `_flap`) · Organic paper/air (`paper`, `_page`, `wind`) · Fluid/glass (`drip`, `wave`, `glass`, `water`) · Tense harmonic (`sub`, `boom`, `riser`, `tension`, `hum`) |
+| **1. Physical Medium & Stage** | `ctx.stage({ ibl: "darkfield" \| "gallery" \| "warm" \| "studio" })` · Wet darkfield glass · Sunlit archival vellum · Cast mineral ceramic · Brushed oscilloscope phosphor |
+| **2. Optics & Depth** | Shallow-DoF rack focus (`aperture`, `focusDist`) · Exponential aerial fog · Soft shadow key lighting · Macro dolly pull-back |
+| **3. Custom Glyph Kinetics** | Optical defocus lock · Micrometer vernier snap · Radial scale bloom (`TextBlock.show(p, { style: fn })`) |
+| **4. 3D Surface & Portal Transitions** | `createSurfaceTransition()` with cast shadow & specular normals · `portal-in` / `portal-out` matched 3D camera quad · `carry` focal zoom/morph |
+| **5. Acoustic World** | Tactile mechanical (`tick`, `snap`, `type`) · Paper/vellum (`paper`, `_crease`, `_page`) · Fluid/glass (`drip`, `glass`, `water`) · Harmonic score + ducking |
 
 ---
 
-## 2. Minimal Composable Primitives Cookbook
+## 3. Cinematic Cookbooks
 
-### A. Custom Domain Transition (`createShaderTransition` + Declarative Foley)
-Use `tA`, `tB`, `p`, `uAsp`, `uCarryA`, `uCarryB`, `uTime`, `vUv` directly — never redeclare `uRes` or `uTime`:
+### A. 3D Cinema Stage with Soft Shadows, Studio IBL & Rack-Focus DoF
+```js
+import { cue, ease, cameraTrack } from "superslide";
+
+const stage = ctx.stage({
+  fov: 38,
+  ibl: "darkfield",
+  shadows: true,
+  depthTexture: true,
+  fog: { color: 0x050c10, density: 0.04 },
+});
+
+// Position hero meshes with `castShadow = true` and `receiveShadow = true`
+stage.add(floorMesh, heroMesh);
+
+// Inside update(s): drive physics/camera by seconds via `cue()` & `cameraTrack()`
+const reveal = cue(s, 0, 0.3, 2.8, ease.io3);
+const camPose = cameraTrack(s.at(0), [
+  { t: 0.0, x: 0.2, y: 0.8, z: 3.2 },
+  { t: 3.4, x: -0.9, y: 1.5, z: 5.8 },
+]);
+stage.look({ ...camPose, target: [0, 0, 0], mouse: s.mouse });
+
+// Inside render(out, s): DepthTexture DoF + AgX Bloom automatically wired!
+stage.render(out, s, {
+  bgPass,
+  post: { exposure: 1.1, bloom: 0.36, threshold: 0.78, aperture: 0.42, focusDist: 5.2, maxBlur: 0.014 },
+});
+```
+
+### B. Physical 3D Lit & Shadowed Transition (`createSurfaceTransition`)
+Notice how authoring only a 10-line `deform(...)` yields full 3D perspective curvature, specular highlights, Fresnel rim light, distinct backface shading, and a cast shadow onto `B` automatically:
 
 ```js
-import { createShaderTransition, GLSL_COLOR } from "superslide";
+import { createSurfaceTransition } from "superslide";
 
-export const focusRack = createShaderTransition({
-  dur: 1.35,
-  frag:
-    GLSL_COLOR +
-    `
-    void main() {
+export const vellumTurn = createSurfaceTransition({
+  dur: 1.65,
+  linked: true,
+  gridX: 54,
+  gridY: 30,
+  specStrength: 0.24,
+  shadowStrength: 0.48,
+  backfaceTint: [0.91, 0.88, 0.82],
+  deform: `
+    void deform(inout vec3 pos, vec2 uv, float p, float asp, vec4 carryA, vec4 carryB, out float alpha) {
       float k = smoothstep(0.0, 1.0, p);
-      float blur = sin(3.14159265 * k) * 0.012;
-      vec3 a = vec3(0.0);
-      vec3 b = vec3(0.0);
-      for (int i = -2; i <= 2; i++) {
-        vec2 off = vec2(float(i) * blur / uAsp, float(i) * blur * 0.5);
-        a += toLin(texture(tA, clamp(vUv + off, 0.0, 1.0)).rgb);
-        b += toLin(texture(tB, clamp(vUv - off, 0.0, 1.0)).rgb);
-      }
-      o = vec4(toSrgb(clamp(mix(a, b, k) * 0.2, 0.0, 1.0)), 1.0);
-    }`,
+      float hinge = clamp((k * 1.45 - (1.0 - uv.x)) * 1.25, 0.0, 1.0);
+      float ang = hinge * 2.55;
+      float r = max(0.0, (1.0 - uv.x) - (1.0 - k * 1.1)) * asp;
+      pos.x -= r * (1.0 - cos(ang)) * 0.85;
+      pos.z += r * sin(ang) * 0.75;
+      alpha = 1.0 - smoothstep(0.78, 1.0, k);
+    }
+  `,
   foley: {
-    pad: "air",
-    filter: "bandpass",
-    freq: [320, 1600, 420],
-    gain: 0.18,
-    hits: [{ sfx: "tick", at: 0.78, gain: 0.35, bus: "wet" }],
+    pad: "pink",
+    filter: "lowpass",
+    freq: [260, 1400, 320],
+    gain: 0.22,
+    hits: [{ sfx: "_page", at: 0.28, gain: 0.36, bus: "wet" }],
   },
 });
 ```
 
-### B. Iterative GPU Simulation (`gfx.pingPong()`)
-Use `pingPong()` for reaction-diffusion, trails, ripples, or thermal diffusion inside any scene:
-
-```js
-const sim = ctx.gfx.pingPong({ scale: 0.5 });
-sim.clear(0, 1);
-
-// Inside render(out, s):
-simPass.u.tPrev.value = sim.texture;
-simPass.u.uTime.value = s.t;
-simPass.render(sim.write);
-sim.swap();
-displayPass.u.tSim.value = sim.texture;
-displayPass.render(out);
-```
-
-### C. Custom Per-Glyph Kinematics + Theme-Agnostic `FocusMarker`
-```js
-// Custom kinetic typography without being limited to the 7 presets:
-headline.show(s.p[0], {
-  by: "glyph",
-  stagger: 0.4,
-  style(g, out, { tin, ei, eo }) {
-    out.dy = (1 - ei) * 28 - eo * 24;
-    out.blur = (1 - ei + eo) * g.size * 0.22;
-    out.alpha = tin * (1 - eo);
-  },
-});
-
-// Theme-agnostic focus ("corners" | "underline" | "crosshair" | "spotlight" | "frame"):
-const focus = new ctx.FocusMarker({ style: "crosshair", color: accentHex, corner: 22 });
-focus.chase(s.p[1], [
-  { t: 0, target: blockA, pad: 18 },
-  { t: 0.5, target: blockB, pad: 18 },
-]).alpha(ease.out3(clamp(s.p[1] * 3)));
-```
-
-### D. Procedural Audio Texture Index
-- **UI & Mechanical**: `click`, `tick`, `select`, `delete`, `pop`, `snap`, `domino`, `_flap`, `type`
-- **Tactile & Organic**: `paper`, `_crease`, `_page`, `creak`, `_groan`, `_chirp`
-- **Liquid & Air**: `whoosh`, `drip`, `wave`, `splash`, `_plop`
-- **Cinematic & Harmonic**: `sub`, `impact`, `thud`, `boom`, `riser`, `rise`, `shimmer`, `bell`, `chime`
-- **Melodic Instruments (D-scale)**: `pluck`, `marimba`, `glass`
-- **Continuous Layers (`ctx.audio.param(name, 0..1, { hold })`)**: `"wind"`, `"water"`, `"hum"`, `"tension"`, `"speed"`
-
----
-
-## 3. Rhythm, Stillness & Neutral Visual Continuity
-
-- **Contrast beat durations**: Mix fast kinetic accents (`0.8–1.4s`) with generous reading holds (`2.5–5.0s`). Avoid uniform `dur: 2.0, hold: 2.0` across every scene.
-- **Let reads settle**: Motion earns attention; stillness lets meaning register. Smoothly ramp `handFloat(t, { weight })` toward `0` while key copy is held still for reading.
-- **Use deterministic physics**:
-  - Snappy arrivals & focus jumps: `spring(tau, 0.58, 22)` or `FocusMarker.chase(...)`.
-  - Heavy landings: `spring(tau, 0.52, 16)` paired with `cameraShake(t, t0, ...)` and `ctx.sfx("impact")`.
-  - Camera anticipations: `cameraTrack(t, keys)` with `lead` so the camera moves slightly ahead of beat focus.
-- **Boundary Continuity**:
-  - **Element carry (`morph-rect` / `zoom-through` / `iris` / custom shader `uCarryA` & `uCarryB`)**: Expose `carry(s, side)` so the focal region morphs or dives continuously across cuts.
-  - **Spatial portal carry (`portal-in` / `portal-out`)**: Project the outgoing slide onto an actual 3D surface inside the incoming scene (`portal.in(s)`), syncing `cam.aspect` and `cam.updateProjectionMatrix()` before computing clip-space corners.
-
----
-
-## 4. Composition, Legibility & Audio Mixing Discipline
-
-- **Respect the 1920×1080 safe frame**: Keep primary titles and body copy inside `x ∈ [120, 1800]`, `y ∈ [110, 960]` with `maxWidth` set on multi-line blocks. Leave generous negative space (`≥ 35–50%` open canvas on editorial slides) instead of filling every corner.
-- **3D text readability**: Keep `TextBlock.in3D()` cameras nearly front-facing during reading holds so projected em height stays crisp and well above thumbnail size.
-- **No decorative clutter**: Do not invent stock clip-art motifs (confetti particles, floating gears, generic lightbulbs, coin stacks). Express concepts through typography, spatial geometry, shader fields, and real data/canvas textures.
-- **Keep UI SFX out of the sub-bass**: `createSynthAudio({ score, uiHighpassHz: 240 })` automatically high-passes light UI cues when a `score` is present so they stay crisp.
-- **Duck music under heavy hits**: `ducking: true` (default) dips `musicBus.duck` during `impact`, `sub`, `whoosh`, `boom`, and heavy transition cues.
-- **Respect headroom**: Stagger stacked `impact` / `sub` calls by `≥ 0.04s` or adjust `gain` so the exported WAV stays cleanly below clipping (`maxPeak: 0.86`, `≤ -1.3 dBFS`).
+### C. Seamless One-Take Boundary Rules
+Every transition boundary `A -> B` is audited by `verify --strict` across `[A_end, p=0.02, 0.25, 0.50, 0.75, 0.98, B_start]`:
+- **`seamInDiff ≤ 0.14`**: At `p = 0.02`, the transition surface must stay aligned with `A`'s settled final frame (`createSurfaceTransition` handles camera frustum alignment automatically).
+- **`seamOutDiff ≤ 0.14`**: At `p = 0.98`, if `linked: true`, match `B`'s `s.enter` entrance state cleanly (for `portal-in`, keep `B`'s initial beat 0 camera identical to `portal.in(s)`'s camera pose!).
+- **Inspect Strips**: Always open `scene-XX-*-strip.png` and `seam-XX-*-strip.png` via `read_file` to judge motion fluidity, lighting depth, and spatial flow rather than looking only at static end frames.

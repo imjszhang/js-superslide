@@ -159,6 +159,249 @@ export function analyzeDeckRhythm(scenesMeta = [], { registeredTransitions = nul
 }
 
 /**
+ * Compute mean normalized absolute RGB difference in [0, 1] between two flat [r,g,b,...] buffers.
+ */
+export function computeRgbDiff(rgbA, rgbB) {
+  if (!rgbA || !rgbB || !rgbA.length || rgbA.length !== rgbB.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < rgbA.length; i++) {
+    sum += Math.abs(rgbA[i] - rgbB[i]);
+  }
+  return Number((sum / (rgbA.length * 255)).toFixed(4));
+}
+
+/**
+ * Anti-PPT composition & verify-time motion energy analysis across scenes.
+ */
+export function analyzeSceneCraft(scenesAudit = []) {
+  const warnings = [];
+  const perScene = [];
+  let leftSplitStreak = 0;
+
+  for (const item of scenesAudit) {
+    const id = item.id || "unknown";
+    const craft = item.legibility?.craft || {};
+    const totalChars = craft.totalChars ?? 0;
+    const maxBlockLines = craft.maxBlockLines ?? 0;
+    const scaleRatio = craft.scaleRatio ?? null;
+    const centroid = craft.textCentroid || null;
+    const blockCount = item.legibility?.blockCount ?? 0;
+
+    const samples = Array.isArray(item.samples) ? item.samples : [];
+    const diffs = [];
+    for (let i = 1; i < samples.length; i++) {
+      diffs.push(computeRgbDiff(samples[i - 1].rgb, samples[i].rgb));
+    }
+    const earlyMotion = diffs.length >= 2 ? Number(((diffs[0] + diffs[1]) * 0.5).toFixed(4)) : 0;
+    const midMotion = diffs.length >= 4 ? Number(((diffs[2] + diffs[3]) * 0.5).toFixed(4)) : 0;
+    const settleMotion = diffs.length >= 5 ? Number(diffs[diffs.length - 1].toFixed(4)) : 0;
+    const totalMotion = Number(diffs.reduce((a, b) => a + b, 0).toFixed(4));
+    const endSample = samples[samples.length - 1] || null;
+
+    const sceneIssues = [];
+    if (totalChars > 65 || maxBlockLines >= 4) {
+      const msg = `Scene "${id}" has heavy screen prose (${totalChars} chars, max ${maxBlockLines} lines) — move prose to notes[].`;
+      sceneIssues.push({ code: "PROSE_OVERLOAD", detail: msg });
+      warnings.push(msg);
+    }
+    if (blockCount >= 2 && scaleRatio !== null && scaleRatio < 2.2) {
+      const msg = `Scene "${id}" has flat typographic scale contrast (${scaleRatio}x < 2.2x).`;
+      sceneIssues.push({ code: "FLAT_TYPE_SCALE", detail: msg });
+      warnings.push(msg);
+    }
+    if (samples.length >= 3 && totalMotion < 0.015) {
+      const msg = `Scene "${id}" shows almost no visual change across filmstrip (totalMotion=${totalMotion}).`;
+      sceneIssues.push({ code: "STAGNANT_SCENE", detail: msg });
+      warnings.push(msg);
+    }
+
+    if (centroid && centroid[0] < 0.43 && totalChars > 35) {
+      leftSplitStreak++;
+      if (leftSplitStreak >= 2) {
+        const msg = `Consecutive left-column PPT split detected through scene "${id}" (${leftSplitStreak} in a row).`;
+        sceneIssues.push({ code: "PPT_SPLIT_MONOTONY", detail: msg });
+        warnings.push(msg);
+      }
+    } else {
+      leftSplitStreak = 0;
+    }
+
+    perScene.push({
+      id,
+      totalChars,
+      maxBlockLines,
+      scaleRatio,
+      textCentroid: centroid,
+      textAreaRatio: craft.textAreaRatio ?? 0,
+      lumaMean: endSample?.lumaMean ?? null,
+      lumaStd: endSample?.lumaStd ?? null,
+      dynamicRange: endSample?.dynamicRange ?? null,
+      motion: { earlyMotion, midMotion, settleMotion, totalMotion, diffs },
+      issues: sceneIssues,
+    });
+  }
+
+  return {
+    status: warnings.length ? "WARN" : "PASS",
+    perScene,
+    warnings,
+  };
+}
+
+/**
+ * Analyze One-Take spatial & visual boundary continuity across adjacent transitions (A -> B).
+ */
+export function analyzeBoundaryContinuity(boundaries = []) {
+  const results = [];
+  const issues = [];
+  let failCount = 0;
+  let warnCount = 0;
+  let scoreSum = 0;
+
+  for (const b of boundaries) {
+    const s = b.samples || {};
+    const seamInDiff = s.aEnd && s.p02 ? computeRgbDiff(s.aEnd.rgb, s.p02.rgb) : 0;
+    const seamOutDiff = s.p98 && s.bStart ? computeRgbDiff(s.p98.rgb, s.bStart.rgb) : 0;
+    const midSteps =
+      s.p02 && s.p25 && s.p50 && s.p75 && s.p98
+        ? [
+            computeRgbDiff(s.p02.rgb, s.p25.rgb),
+            computeRgbDiff(s.p25.rgb, s.p50.rgb),
+            computeRgbDiff(s.p50.rgb, s.p75.rgb),
+            computeRgbDiff(s.p75.rgb, s.p98.rgb),
+          ]
+        : [];
+    const totalMid = Number(midSteps.reduce((acc, v) => acc + v, 0).toFixed(4));
+    const maxMid = midSteps.length ? Math.max(...midSteps) : 0;
+    const maxMidShare = totalMid > 1e-6 ? Number((maxMid / totalMid).toFixed(3)) : 0;
+    const lumaJump =
+      s.aEnd && s.bStart ? Number(Math.abs(s.bStart.lumaMean - s.aEnd.lumaMean).toFixed(4)) : 0;
+
+    const bIssues = [];
+    let score = 100;
+    const addIssue = (level, code, detail, penalty) => {
+      if (level === "FAIL") failCount++;
+      else if (level === "WARN") warnCount++;
+      score = Math.max(0, score - penalty);
+      const entry = {
+        level,
+        code,
+        boundary: `${b.from} -> ${b.to}`,
+        transition: b.transition,
+        detail,
+      };
+      bIssues.push(entry);
+      issues.push(entry);
+    };
+
+    if (seamInDiff > 0.14) {
+      addIssue(
+        "FAIL",
+        "SEAM_POP_IN",
+        `Entrance seam pop (${seamInDiff} > 0.14) between ${b.from} end and ${b.transition}(0.02).`,
+        35
+      );
+    } else if (seamInDiff > 0.06) {
+      score -= Math.round((seamInDiff - 0.06) * 80);
+    }
+
+    if (seamOutDiff > 0.14) {
+      addIssue(
+        "FAIL",
+        "SEAM_POP_OUT",
+        `Exit seam pop (${seamOutDiff} > 0.14) between ${b.transition}(0.98) and ${b.to} start.`,
+        35
+      );
+    } else if (seamOutDiff > 0.06) {
+      score -= Math.round((seamOutDiff - 0.06) * 80);
+    }
+
+    if (midSteps.length === 4) {
+      if (totalMid < 0.03) {
+        addIssue("WARN", "STAGNANT_TRANSITION", `Transition ${b.transition} barely changes visually (totalMid=${totalMid}).`, 20);
+      } else if (maxMidShare > 0.78 && maxMid > 0.22) {
+        addIssue(
+          "WARN",
+          "ABRUPT_MID_CUT",
+          `Transition ${b.transition} concentrates ${Math.round(maxMidShare * 100)}% of change in one step (maxStep=${maxMid}).`,
+          18
+        );
+      }
+    }
+
+    if (["morph-rect", "zoom-through", "iris"].includes(b.transition)) {
+      if (!b.hasCarryA || !b.hasCarryB) {
+        addIssue(
+          "WARN",
+          "MISSING_CARRY_HOOK",
+          `Transition "${b.transition}" lacks explicit carry() hook (hasCarryA=${b.hasCarryA}, hasCarryB=${b.hasCarryB}).`,
+          15
+        );
+      }
+    }
+
+    if (b.transition === "portal-in" || b.transition === "portal-out") {
+      if (!b.portal?.hasPortal || !b.portal?.validQuad) {
+        addIssue(
+          "FAIL",
+          "INVALID_PORTAL_QUAD",
+          `Portal transition "${b.transition}" returned missing or degenerate 3D portal quad.`,
+          35
+        );
+      }
+    }
+
+    if (lumaJump > 0.45 && (b.transition === "fade" || Number(b.dur || 0) < 1.0)) {
+      addIssue(
+        "WARN",
+        "POLARITY_SHOCK",
+        `Large luminance swing (${lumaJump}) across "${b.transition}" (${b.dur}s) risks harsh flash.`,
+        12
+      );
+    }
+
+    if (b.reverseOk === false) {
+      addIssue("FAIL", "REVERSE_ERROR", `Reverse transition smoke check threw error on ${b.from} <- ${b.to}.`, 30);
+    }
+
+    score = Math.max(0, Math.min(100, Math.round(score)));
+    scoreSum += score;
+    results.push({
+      from: b.from,
+      to: b.to,
+      transition: b.transition,
+      dur: b.dur,
+      linked: Boolean(b.linked),
+      seamInDiff,
+      seamOutDiff,
+      midSteps,
+      totalMid,
+      maxMidShare,
+      lumaJump,
+      hasCarryA: Boolean(b.hasCarryA),
+      hasCarryB: Boolean(b.hasCarryB),
+      centerDist: b.centerDist ?? null,
+      areaRatio: b.areaRatio ?? null,
+      portal: b.portal || null,
+      reverseOk: b.reverseOk !== false,
+      score,
+      seamStrip: b.seamStrip || null,
+      issues: bIssues,
+    });
+  }
+
+  const avgScore = results.length ? Math.round(scoreSum / results.length) : 100;
+  return {
+    status: failCount > 0 ? "FAIL" : warnCount > 0 ? "WARN" : "PASS",
+    avgScore,
+    failCount,
+    warnCount,
+    boundaries: results,
+    issues,
+  };
+}
+
+/**
  * Render a compact ASCII luminance frame-difference energy map.
  */
 export function buildEnergyMap(diffs, fps = 30, { binsPerSec = 4, rowSec = 8, scaleMax = 18 } = {}) {

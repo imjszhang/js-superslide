@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Cinema 3D Stage, DoF Optics & Physical Surface Transitions (`stage.js`, `gfx.js`, `glsl.js`, `transitions/surface.js`, `motion.js`)**:
+  - `ctx.stage(opts)` (`createStage`): First-class 3D stage with procedural offline PMREM Studio IBL presets (`darkfield`, `studio`, `gallery`, `warm`, `void`), soft-shadow 3-point lighting, exponential fog, WebGL2-safe `depthTexture` FBOs, `.look()`, `.projectQuad()`, and `.projectBox()`.
+  - Golden-angle 12-tap Poisson bokeh Depth-of-Field (`aperture`, `focusDist`, `maxBlur`, `depth`) in `gfx.post()` and `PCFSoftShadowMap` renderer shadows.
+  - `createSurfaceTransition`: Lit, shadowed 3D deformed surface transition base with automatic finite-difference surface normals, specular/Fresnel highlights, backface tint, single-hit cast shadow, and linked scene choreography.
+  - `GLSL_OPTICS` (`fresnelSchlick`, `intersectPlane`, `chromaticSample`, `spectralDispersion`, `softRectShadow`) and second-based timeline `cue()` / `timelineWindow()` helpers.
+- **Filmstrip Craft & One-Take Boundary Continuity Oracle (`cli/oracle.js`, `cli/headless.js`, `deck.js`, `text.js`)**:
+  - 6-frame per-scene motion filmstrips (`scene-XX-*-strip.png`) and 6-frame One-Take boundary seam strips (`seam-XX-*-strip.png`).
+  - `analyzeSceneCraft` (`PROSE_OVERLOAD`, `FLAT_TYPE_SCALE`, `PPT_SPLIT_MONOTONY`, `STAGNANT_SCENE`) and `analyzeBoundaryContinuity` (`SEAM_POP_IN`, `SEAM_POP_OUT`, `STAGNANT_TRANSITION`, `ABRUPT_MID_CUT`, `MISSING_CARRY_HOOK`, `INVALID_PORTAL_QUAD`, `POLARITY_SHOCK`, `REVERSE_ERROR`, 0–100 continuity score).
+  - Honored `tr.def.linked ?? (trName !== "fade")` in `deck.js` so custom transitions run linked outgoing/incoming choreography (`s.exit` / `s.enter`) seamlessly across boundaries.
+- **4-Stage Studio Production Workflow & `decks/open-science` Cinema Benchmark**:
+  - Re-architected `skills/superslide-author/` into a 4-stage pipeline (Director Bible -> Lookdev & 3D Transitions -> Parallel Shot Engineering -> Filmstrip Verification & Zero-Source-Code Blind Visual Critic) and rebuilt `decks/open-science` as a 6-scene 3D optical instrument film.
 - **Neutral Programmable Creative Primitives (`transitions/custom.js`, `gfx.js`, `primitives.js`, `text.js`)**:
   - `createShaderTransition` & `createCompositeTransition`: Author domain-specific GLSL or 3D transitions per deck with automatic `uCarryA`/`uCarryB` rect injection and declarative or programmatic audio `foley`.
   - `gfx.pingPong()`: Managed double-buffered simulation FBO pair with automatic resize and VRAM parking.

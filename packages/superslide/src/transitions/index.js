@@ -13,6 +13,7 @@ import {
   maxCornerDistance,
 } from "./carry.js";
 import { createShaderTransition, createCompositeTransition } from "./custom.js";
+import { createSurfaceTransition } from "./surface.js";
 
 export {
   fade,
@@ -26,6 +27,7 @@ export {
   maxCornerDistance,
   createShaderTransition,
   createCompositeTransition,
+  createSurfaceTransition,
 };
 
 export * from "./helpers.js";
