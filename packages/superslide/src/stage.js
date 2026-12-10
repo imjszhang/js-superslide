@@ -31,6 +31,9 @@ const GOBO_STYLE_MAP = {
   blinds: 2,
   arch: 3,
   canopy: 4,
+  slit: 5,
+  cone: 6,
+  crevasse: 7,
 };
 
 const IBL_PRESETS = {
@@ -192,13 +195,23 @@ float stageGobo(vec3 worldPos, vec3 L) {
     float side = smoothstep(bar * 1.5, bar * 1.5 + soft, 0.5 - abs(f.x));
     float archTop = 1.0 - smoothstep(0.32 - bar, 0.32 - bar + soft, length(vec2(f.x, max(0.0, f.y - 0.55))));
     mask = side * archTop * smoothstep(0.02, 0.06, f.y);
-  } else {
+  } else if (uGoboType < 4.5) {
     float sw = uTime * uGoboOrganic.w;
     vec2 cp = guv * 2.8 + vec2(sin(sw + guv.y * 1.3), cos(sw * 0.78 + guv.x * 1.1)) * 0.14;
     float n = _smNoise(cp) * 0.62 + _smNoise(cp * 2.28 + vec2(3.1, 1.7)) * 0.38;
     mask = smoothstep(0.42 - soft, 0.58 + soft, n);
+  } else if (uGoboType < 5.5) {
+    float wSlit = max(0.02, bar * 1.8 + soft * 1.4);
+    mask = exp(-pow(guv.x / wSlit, 2.0));
+  } else if (uGoboType < 6.5) {
+    float rad = max(0.02, bar * 3.0);
+    mask = 1.0 - smoothstep(rad, rad + soft * 2.8, length(guv));
+  } else {
+    float warp = (_smNoise(vec2(guv.y * 1.9, 1.3)) - 0.5) * 0.42 + (_smNoise(vec2(guv.y * 5.2, 4.7)) - 0.5) * 0.14;
+    float wHalf = max(0.03, bar * 2.2) * (0.7 + 0.6 * _smNoise(vec2(guv.y * 1.1 + 2.0, 0.5)));
+    mask = 1.0 - smoothstep(wHalf, wHalf + soft * 1.8, abs(guv.x + warp));
   }
-  if (uGoboOrganic.x > 1e-4 && uGoboType < 3.5) {
+  if (uGoboOrganic.x > 1e-4 && abs(uGoboType - 4.0) > 0.5) {
     float sw = uTime * uGoboOrganic.w;
     vec2 fp = guv * max(0.15, uGoboOrganic.y);
     fp += vec2(
@@ -224,6 +237,7 @@ struct Surface {
   float ao;
   float sss;
   vec3 sssCol;
+  float thickness;
   float alpha;
 };
 ` + STAGE_GOBO_GLSL + `
@@ -261,26 +275,27 @@ vec3 _smEnvRadiance(vec3 rd, float rough) {
   if (uEnvStyle < 0.5) {
     return mix(skyGrad + sunLobe, mix(uGroundCol, uSkyCol, elev), rough * 0.48) * uEnvIntensity;
   }
-  float sharpEdge = mix(0.03, 0.34, rough * rough);
+  float rClamped = clamp(rough, 0.0, 1.0);
+  float sharpEdge = mix(0.085, 0.38, sqrt(rClamped));
   if (uEnvStyle < 1.5) {
     vec3 baseCol = mix(uGroundCol * 0.42, uSkyCol * 0.16, elev);
-    float topStrip = smoothstep(0.42 - sharpEdge, 0.54 + sharpEdge, d.y) * smoothstep(0.75 + sharpEdge, 0.15, abs(d.x));
-    float leftRimStrip = (1.0 - smoothstep(0.12 - sharpEdge * 0.4, 0.22 + sharpEdge, abs(d.x + 0.68))) * smoothstep(-0.25, 0.20, d.y);
-    float rightKeyStrip = (1.0 - smoothstep(0.10 - sharpEdge * 0.4, 0.20 + sharpEdge, abs(d.x - 0.72))) * (1.0 - smoothstep(0.18, 0.36 + sharpEdge, abs(d.y - 0.16)));
-    float negFill = mix(0.24, 1.0, smoothstep(0.01, 0.16 + sharpEdge, abs(d.y - 0.01)));
+    float topStrip = smoothstep(0.40 - sharpEdge, 0.58 + sharpEdge, d.y) * exp(-pow(d.x / (0.58 + sharpEdge * 0.8), 2.0));
+    float leftRimStrip = exp(-pow((d.x + 0.68) / (0.16 + sharpEdge * 0.65), 2.0)) * smoothstep(-0.30, 0.24 + sharpEdge * 0.3, d.y);
+    float rightKeyStrip = exp(-pow((d.x - 0.72) / (0.15 + sharpEdge * 0.65), 2.0)) * exp(-pow((d.y - 0.16) / (0.28 + sharpEdge * 0.65), 2.0));
+    float negFill = mix(0.24, 1.0, smoothstep(0.01, 0.20 + sharpEdge, abs(d.y - 0.01)));
     vec3 col = baseCol * negFill
-      + mix(vec3(1.0), uSunCol, 0.38) * topStrip * mix(1.35, 0.28, rough)
-      + uRimCol * leftRimStrip * mix(1.55, 0.32, rough)
-      + uSunCol * rightKeyStrip * mix(1.25, 0.24, rough)
+      + mix(vec3(1.0), uSunCol, 0.38) * topStrip * mix(1.35, 0.28, rClamped)
+      + uRimCol * leftRimStrip * mix(1.55, 0.32, rClamped)
+      + uSunCol * rightKeyStrip * mix(1.25, 0.24, rClamped)
       + sunLobe * 0.85;
     return max(col, vec3(0.0)) * uEnvIntensity;
   }
   if (uEnvStyle < 2.5) {
-    float ceilBox = smoothstep(0.32 - sharpEdge, 0.48 + sharpEdge, d.y);
-    float sideCards = 1.0 - smoothstep(0.16 - sharpEdge * 0.4, 0.30 + sharpEdge, abs(abs(d.x) - 0.78));
+    float ceilBox = smoothstep(0.30 - sharpEdge, 0.50 + sharpEdge, d.y);
+    float sideCards = exp(-pow((abs(d.x) - 0.78) / (0.20 + sharpEdge * 0.7), 2.0));
     vec3 col = mix(uGroundCol * 0.85, uSkyCol * 0.48, elev)
-      + (uSkyCol + vec3(0.45)) * ceilBox * mix(1.45, 0.42, rough)
-      + mix(uRimCol, uSunCol, d.x * 0.5 + 0.5) * sideCards * mix(1.10, 0.26, rough)
+      + (uSkyCol + vec3(0.45)) * ceilBox * mix(1.45, 0.42, rClamped)
+      + mix(uRimCol, uSunCol, d.x * 0.5 + 0.5) * sideCards * mix(1.10, 0.26, rClamped)
       + sunLobe;
     return max(col, vec3(0.0)) * uEnvIntensity;
   }
@@ -292,6 +307,30 @@ vec3 _smEnvRadiance(vec3 rd, float rough) {
     + uRimCol * smoothstep(-0.2, -0.7, d.x) * 0.35
     + sunLobe * 0.65;
   return max(col, vec3(0.0)) * uEnvIntensity;
+}
+
+vec3 stageFog(vec3 col, vec3 worldPos) {
+  if (uFogDensity <= 1e-5) return col;
+  vec3 toFrag = worldPos - uCamPos;
+  float dist = length(toFrag);
+  vec3 rd = toFrag / max(dist, 1e-4);
+  float fogAmt;
+  if (uFogHeight > 1e-4) {
+    float b = uFogHeight;
+    float y0 = clamp(abs(uCamPos.y - uFogBase), 0.0, 180.0);
+    float y1 = clamp(max(worldPos.y - uFogBase, 0.0), 0.0, 180.0);
+    float dy = y1 - y0;
+    float integral = abs(dy * b) < 1e-3
+      ? exp(-y0 * b)
+      : (exp(-y0 * b) - exp(-y1 * b)) / (dy * b);
+    fogAmt = clamp(1.0 - exp(-dist * uFogDensity * clamp(integral, 0.0, 4.0)), 0.0, 0.95);
+  } else {
+    fogAmt = clamp(1.0 - exp(-pow(dist * uFogDensity, 1.18)), 0.0, 0.96);
+  }
+  float mu = max(dot(rd, normalize(uSunDir)), 0.0);
+  vec3 mieCol = uHasFogSun > 0.5 ? uFogSunCol : uSunCol * 0.55;
+  vec3 fogCol = mix(uFogCol, mieCol, pow(mu, max(uFogSunExp, 1.0)) * uFogSunStrength);
+  return mix(col, fogCol, fogAmt);
 }
 
 vec3 stageShade(Surface s, vec3 worldPos, vec3 geomNormal, vec4 shadowCoord) {
@@ -350,38 +389,18 @@ vec3 stageShade(Surface s, vec3 worldPos, vec3 geomNormal, vec4 shadowCoord) {
   float rimMask = pow(1.0 - ndv, 3.6) * clamp(dot(N, -L) * 0.5 + 0.55, 0.0, 1.0);
   vec3 rim = uRimCol * rimMask * (1.0 - rough * 0.65) * s.ao * 0.32;
 
-  // Backlit subsurface scattering
+  // Backlit subsurface scattering modulated by transmission thickness and soft shadow mask
   vec3 trans = vec3(0.0);
   if (s.sss > 1e-4) {
     float backLobe = pow(clamp(dot(V, -normalize(L + N * 0.35)), 0.0, 1.0), 3.0);
     float wrapBack = clamp((dot(-N, L) + 0.45) / 1.45, 0.0, 1.0);
-    trans = s.sssCol * s.sss * (backLobe * 0.72 + wrapBack * 0.28) * uSunCol;
+    float thick = clamp(s.thickness, 0.0, 2.0);
+    float sssVis = mix(0.28, 1.0, sh);
+    trans = s.sssCol * (s.sss * thick * sssVis) * (backLobe * 0.72 + wrapBack * 0.28) * uSunCol;
   }
 
   vec3 col = max(diffDirect + specDirect + diffAmb + specAmb + rim + trans + s.emissive, vec3(0.0));
-  if (uFogDensity > 1e-5) {
-    vec3 toFrag = worldPos - uCamPos;
-    float dist = length(toFrag);
-    vec3 rd = toFrag / max(dist, 1e-4);
-    float fogAmt;
-    if (uFogHeight > 1e-4) {
-      float b = uFogHeight;
-      float y0 = clamp(abs(uCamPos.y - uFogBase), 0.0, 180.0);
-      float y1 = clamp(max(worldPos.y - uFogBase, 0.0), 0.0, 180.0);
-      float dy = y1 - y0;
-      float integral = abs(dy * b) < 1e-3
-        ? exp(-y0 * b)
-        : (exp(-y0 * b) - exp(-y1 * b)) / (dy * b);
-      fogAmt = clamp(1.0 - exp(-dist * uFogDensity * clamp(integral, 0.0, 4.0)), 0.0, 0.95);
-    } else {
-      fogAmt = clamp(1.0 - exp(-pow(dist * uFogDensity, 1.18)), 0.0, 0.96);
-    }
-    float mu = max(dot(rd, L), 0.0);
-    vec3 mieCol = uHasFogSun > 0.5 ? uFogSunCol : uSunCol * 0.55;
-    vec3 fogCol = mix(uFogCol, mieCol, pow(mu, max(uFogSunExp, 1.0)) * uFogSunStrength);
-    col = mix(col, fogCol, fogAmt);
-  }
-  return col;
+  return stageFog(col, worldPos);
 }
 vec3 stageShade(Surface s, vec3 worldPos, vec4 shadowCoord) {
   return stageShade(s, worldPos, s.normal, shadowCoord);
@@ -421,6 +440,7 @@ export function createStage(ctx, opts = {}) {
     samples = 4,
     aa = "fxaa",
     specularAA = 0.55,
+    refractBlur = 1.0,
   } = opts;
 
   const stageOwner = ctx.gfx.owner ?? null;
@@ -856,6 +876,7 @@ export function createStage(ctx, opts = {}) {
     material(hooks = {}, matOpts = {}) {
       const {
         surface = "",
+        shade = "",
         displace = "",
         extraVert = "",
         extraFrag = "",
@@ -940,6 +961,7 @@ in vec3 vNormal;
 in vec2 vUv;
 in vec4 vShadowCoord;
 ${varyings ? varyings.replace(/\bout\b/g, "in") : ""}
+uniform mat4 viewMatrix;
 uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uRimCol, uBounceCol;
 uniform sampler2D uShadowMap;
 uniform float uShadowBias, uShadowRadius, uHasShadow, uGoboType, uBounceStrength;
@@ -963,10 +985,10 @@ void main() {
   s.ao = 1.0;
   s.sss = 0.0;
   s.sssCol = vec3(1.0);
+  s.thickness = 1.0;
   s.alpha = 1.0;
   ${surface}
-  vec3 lit = stageShade(s, vWorld, vNormal, vShadowCoord);
-  o = vec4(lit, s.alpha);
+  ${shade ? shade : "vec3 lit = stageShade(s, vWorld, vNormal, vShadowCoord);\n  o = vec4(lit, s.alpha);"}
 }`;
 
       if (typeof matSpecAA === "number") {
@@ -1192,11 +1214,21 @@ void main() {
       if (refractiveMeshes.length > 0) {
         ensureRefractionTargets();
         ctx.gfx.copy(rt, rtBack);
+        const bw = Math.max(1, rtBackBlurB.width || rtBack.width * 0.5);
+        const bh = Math.max(1, rtBackBlurB.height || rtBack.height * 0.5);
+        const rScale = Math.max(0.25, refractBlur);
+        // Dual-radius separable Gaussian blur yields smooth deep multi-scatter frost (ice/firn/agar/wax) without banding
         backBlurPass.u.tA.value = rtBack.texture;
-        backBlurPass.u.uDir.value.set(2.2 / Math.max(1, rtBack.width), 0);
+        backBlurPass.u.uDir.value.set((1.8 * rScale) / bw, 0);
         backBlurPass.render(rtBackBlurA);
         backBlurPass.u.tA.value = rtBackBlurA.texture;
-        backBlurPass.u.uDir.value.set(0, 2.2 / Math.max(1, rtBackBlurB.height));
+        backBlurPass.u.uDir.value.set(0, (1.8 * rScale) / bh);
+        backBlurPass.render(rtBackBlurB);
+        backBlurPass.u.tA.value = rtBackBlurB.texture;
+        backBlurPass.u.uDir.value.set((4.6 * rScale) / bw, 0);
+        backBlurPass.render(rtBackBlurA);
+        backBlurPass.u.tA.value = rtBackBlurA.texture;
+        backBlurPass.u.uDir.value.set(0, (4.6 * rScale) / bh);
         backBlurPass.render(rtBackBlurB);
 
         sharedUniforms.uBackMap.value = rtBack.texture;
@@ -1333,6 +1365,14 @@ void main() {
       windowGlow = 0.0,
       windowColor = 0xfff0d4,
       blurRadius = 1.2,
+      mode = "directional",
+      origin = [0, 4, 0],
+      dir = [0, -1, 0],
+      coneAngle = 0.48,
+      coneSoftness = 0.24,
+      range = 10.0,
+      maskGLSL = "",
+      uniforms: customUniforms = {},
     } = {}) {
       let volRt = null;
       let marchPass = null;
@@ -1359,10 +1399,39 @@ void main() {
       const uVolWinGlow = { value: windowGlow };
       const uVolWinCol = { value: new THREE.Color().set(windowColor) };
       const uVolBlur = { value: blurRadius };
+      const uVolMode = { value: mode === "cone" ? 1 : 0 };
+      const uVolOrigin = { value: new THREE.Vector3(origin[0] ?? 0, origin[1] ?? 4, origin[2] ?? 0) };
+      const uVolConeDir = { value: new THREE.Vector3(dir[0] ?? 0, dir[1] ?? -1, dir[2] ?? 0).normalize() };
+      const uVolConeParams = { value: new THREE.Vector3(Math.cos(coneAngle), Math.cos(Math.max(0.01, coneAngle - coneSoftness)), Math.max(0.25, range)) };
       const uVolTexSize = { value: new THREE.Vector2(640, 360) };
       const uNear = { value: cam.near };
       const uFar = { value: cam.far };
       const uHasDepth = { value: 0 };
+
+      const extraVolUniforms = {};
+      const extraVolDecls = [];
+      for (const [k, raw] of Object.entries(customUniforms || {})) {
+        const ref = raw && typeof raw === "object" && "value" in raw ? raw : { value: raw };
+        extraVolUniforms[k] = ref;
+        const re = new RegExp(`\\buniform\\b[^;]*\\b${k}\\b`);
+        if (!re.test(maskGLSL || "")) {
+          const v = ref.value;
+          const glslT =
+            v == null || v.isTexture
+              ? "sampler2D"
+              : v.isVector2 || (Array.isArray(v) && v.length === 2)
+                ? "vec2"
+                : v.isVector3 || v.isColor || (Array.isArray(v) && v.length === 3)
+                  ? "vec3"
+                  : v.isVector4 || (Array.isArray(v) && v.length === 4)
+                    ? "vec4"
+                    : v.isMatrix4
+                      ? "mat4"
+                      : "float";
+          extraVolDecls.push(`uniform ${glslT} ${k};`);
+        }
+      }
+      const hasCustomMask = typeof maskGLSL === "string" && maskGLSL.trim().length > 0;
 
       const ensureVolPasses = () => {
         if (volRt) return;
@@ -1372,13 +1441,14 @@ void main() {
           volRt = ctx.gfx.target({ depth: false, scale, samples: 0, type: THREE.HalfFloatType });
           marchPass = ctx.gfx.pass(
             `uniform vec3 uFw, uRt, uUp, uCamPos, uSunDir, uSunCol;
-             uniform vec3 uVolMin, uVolMax, uVolCol, uVolWinCol;
+             uniform vec3 uVolMin, uVolMax, uVolCol, uVolWinCol, uVolOrigin, uVolConeDir, uVolConeParams;
              uniform vec2 uGoboOffset, uVolNoise, uVolPhase;
              uniform vec4 uGoboParams, uGoboRefPlane, uGoboOrganic, uVolWinPlane;
              uniform mat4 uShadowMatrix;
              uniform sampler2D uShadowMap, tDepth;
-             uniform float uTan, uAsp, uNear, uFar, uHasDepth, uHasShadow, uGoboType;
+             uniform float uTan, uAsp, uNear, uFar, uHasDepth, uHasShadow, uGoboType, uVolMode;
              uniform float uVolSteps, uVolDensity, uVolMixSun, uVolShadowTest, uVolWinGlow;
+             ${extraVolDecls.join("\n")}
              ${STAGE_GOBO_GLSL}
              float _volShadow(vec3 wp) {
                if (uVolShadowTest < 0.5 || uHasShadow < 0.5) return 1.0;
@@ -1390,6 +1460,7 @@ void main() {
                float dv = textureLod(uShadowMap, proj.xy, 0.0).r;
                return proj.z - 0.0012 <= dv ? 1.0 : 0.0;
              }
+             ${hasCustomMask ? maskGLSL : ""}
              void main() {
                vec2 ndc = vUv * 2.0 - 1.0;
                vec3 rd = normalize(uFw + uRt * ndc.x * uTan * uAsp + uUp * ndc.y * uTan);
@@ -1414,8 +1485,7 @@ void main() {
                  return;
                }
                vec3 Ln = normalize(uSunDir);
-               float mu = dot(rd, Ln);
-               float ph = uVolPhase.y + (1.0 - uVolPhase.y) * pow(max(0.5 + 0.5 * mu, 0.0), uVolPhase.x);
+               vec3 cDir = normalize(uVolConeDir);
                vec3 beamCol = mix(uVolCol, uSunCol, clamp(uVolMixSun, 0.0, 1.0));
                float jit = _smIgn(gl_FragCoord.xy + mod(floor(uTime * 60.0), 64.0) * vec2(5.588238, 3.17));
                int nSteps = int(clamp(uVolSteps, 4.0, 32.0));
@@ -1434,9 +1504,24 @@ void main() {
                  float tm = t0 + (t1 - t0) * 0.5 * (s0 + s1);
                  float dt = (t1 - t0) * (s1 - s0);
                  vec3 p = uCamPos + rd * tm;
+                 vec3 lightDir = Ln;
                  float vis = _volShadow(p);
-                 float lit = vis > 0.001 ? vis * stageGobo(p, Ln) : 0.0;
+                 float lit = 0.0;
+                 if (uVolMode > 0.5) {
+                   vec3 fromOrig = p - uVolOrigin;
+                   float dOrig = length(fromOrig);
+                   vec3 toP = fromOrig / max(dOrig, 1e-4);
+                   lightDir = -toP;
+                   float ang = smoothstep(uVolConeParams.x, max(uVolConeParams.y, uVolConeParams.x + 1e-4), dot(toP, cDir));
+                   float fall = smoothstep(uVolConeParams.z, 0.0, dOrig) / (1.0 + dOrig * dOrig * 0.18);
+                   lit = vis * ang * fall * (uGoboType > 0.5 ? stageGobo(p - uVolOrigin, -cDir) : 1.0);
+                 } else {
+                   lit = vis > 0.001 ? vis * stageGobo(p, Ln) : 0.0;
+                 }
+                 ${hasCustomMask ? "if (lit > 0.001) lit *= clamp(volMask(p, lightDir), 0.0, 2.0);" : ""}
                  if (lit > 0.001 && uVolDensity > 1e-5) {
+                   float mu = dot(rd, lightDir);
+                   float ph = uVolPhase.y + (1.0 - uVolPhase.y) * pow(max(0.5 + 0.5 * mu, 0.0), uVolPhase.x);
                    vec3 fp = p * uVolNoise.x + vec3(-uTime * uVolNoise.y * 0.85, uTime * uVolNoise.y * 0.42, uTime * uVolNoise.y * 0.31);
                    float nA = _smNoise(fp.xy + fp.z * 0.73);
                    float nB = _smNoise(fp.xz * 1.85 - fp.y * 0.61 + vec2(4.1, 2.3));
@@ -1485,6 +1570,11 @@ void main() {
               uVolWinPlane,
               uVolWinGlow,
               uVolWinCol,
+              uVolMode,
+              uVolOrigin,
+              uVolConeDir,
+              uVolConeParams,
+              ...extraVolUniforms,
             }
           );
           applyPass = ctx.gfx.pass(
@@ -1528,6 +1618,11 @@ void main() {
         uVolWinGlow,
         uVolWinCol,
         uVolBlur,
+        uVolMode,
+        uVolOrigin,
+        uVolConeDir,
+        uVolConeParams,
+        ...extraVolUniforms,
       };
 
       const handle = {
@@ -1578,6 +1673,16 @@ void main() {
           if (typeof next.windowGlow === "number") uVolWinGlow.value = next.windowGlow;
           if (next.windowColor != null) setColorOrVec(uVolWinCol.value, next.windowColor);
           if (typeof next.blurRadius === "number") uVolBlur.value = next.blurRadius;
+          if (next.mode === "cone" || next.mode === "directional") uVolMode.value = next.mode === "cone" ? 1 : 0;
+          if (Array.isArray(next.origin)) uVolOrigin.value.set(next.origin[0] ?? 0, next.origin[1] ?? 0, next.origin[2] ?? 0);
+          if (Array.isArray(next.dir)) uVolConeDir.value.set(next.dir[0] ?? 0, next.dir[1] ?? -1, next.dir[2] ?? 0).normalize();
+          if (typeof next.coneAngle === "number" || typeof next.coneSoftness === "number") {
+            const ang = typeof next.coneAngle === "number" ? next.coneAngle : Math.acos(Math.max(-1, Math.min(1, uVolConeParams.value.x)));
+            const soft = typeof next.coneSoftness === "number" ? next.coneSoftness : Math.max(0.01, ang - Math.acos(Math.max(-1, Math.min(1, uVolConeParams.value.y))));
+            uVolConeParams.value.x = Math.cos(ang);
+            uVolConeParams.value.y = Math.cos(Math.max(0.01, ang - soft));
+          }
+          if (typeof next.range === "number") uVolConeParams.value.z = Math.max(0.25, next.range);
           return handle;
         },
         setFade(v) {

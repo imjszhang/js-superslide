@@ -12,6 +12,8 @@ decks/*
 !decks/recipes-demo/
 !decks/open-science/
 !decks/deep-time/
+!decks/ice-core/
+!decks/physarum-tokyo/
 .superslide-cache/
 .superslide-verify/
 .DS_Store

@@ -158,7 +158,9 @@ export const depthThreshold = createDepthTransition({
 | `PALETTE_MONOTONY` | 3+ consecutive chromatic scenes within `40°` hue and `0.25` luma | Shift light temperature / spectral polarity |
 | `FLAT_GHOST_TRANSITION` | At `p = 0.50`, `> 36%` of changed pixels sit on a flat linear crossfade band between A and B | Switch to `createLiveTransition`, crisp `createDepthTransition`, or hard-occluded 3D carrier |
 | `SEAM_POP_IN / OUT` | Discontinuity `> 0.14` at transition entry (`0.02`) or exit (`0.98`) | Hard FAIL in `--strict` mode; align exit/enter states |
-| `PROSE_OVERLOAD / FLAT_TYPE_SCALE / PPT_SPLIT_MONOTONY` | Slide prose (`> 65` chars or `≥ 4` lines), weak headline hierarchy (`< 2.2×`), repeated left-column split | Trim copy to `notes[]` and sharpen type hierarchy |
+| `PROSE_OVERLOAD / FLAT_TYPE_SCALE / PPT_SPLIT_MONOTONY` | Slide prose (`> 65` non-space chars excluding short `≤ 10`-char numeric/unit axis ticks, or `≥ 4` lines), weak headline hierarchy (`< 2.2×`), repeated left-column split | Trim copy to `notes[]` and sharpen type hierarchy |
+| `Rhythm [WARN]` (`beatCV < 0.25`) | Uniform beat pacing across a scene's `dur + hold` intervals (default `hold = 2s`) | Vary tension/reveal/release durations so `beatCV ≥ 0.25` |
+| `small-text` (`px < 20`) | Any visible 2D `Overlay` or 3D `worldText` glyph rendered below `20px` virtual em-height (`< 14px` fails `--strict`) | Keep micro-labels & ticks `≥ 20px` |
 | `UNIFORM_TWO_BEAT / FLAT_BEAT_COUNT / MISSING_NOTES / DURATION_RANGE_NARROW` | Structural narrative warnings emitted by `cli/script-sheet.js` on decks with `≥ 4` scenes (e.g., every scene stuck at `≤ 2` beats, missing `notes[]`, narrow beat duration ratio) | Expand key proof scenes to 3–4 escalating beats, vary pacing, populate non-redundant `notes[]` (see [narrative.md](narrative.md)) |
 | `3D CanvasTexture calls > 8` *(advisory)* | Excessive 3D `CanvasTexture` / `createSurfaceTexture` count across scenes reported by `cli/script-sheet.js` & `verify` | Replace 3D signboard decals/architecture cards with pure GLSL/geometry + clean 2D overlay text (`VETO-PLAQUE`) |
 

@@ -87,28 +87,29 @@ vec3 studioEnvRadiance(
   if (style < 0.5) {
     return mix(skyGrad + sunLobe, mix(groundCol, skyCol, elev), rough * 0.48);
   }
-  float sharpEdge = mix(0.03, 0.34, rough * rough);
+  float rClamped = clamp(rough, 0.0, 1.0);
+  float sharpEdge = mix(0.085, 0.38, sqrt(rClamped));
   if (style < 1.5) {
-    // Darkroom softbox strips + negative-fill dark equator for razor specular contrast
+    // Darkroom softbox strips with smooth perceptual Gaussian-feathered edges (avoids binary stepping on smooth curved dielectrics)
     vec3 baseCol = mix(groundCol * 0.42, skyCol * 0.16, elev);
-    float topStrip = smoothstep(0.42 - sharpEdge, 0.54 + sharpEdge, d.y) * smoothstep(0.75 + sharpEdge, 0.15, abs(d.x));
-    float leftRimStrip = (1.0 - smoothstep(0.12 - sharpEdge * 0.4, 0.22 + sharpEdge, abs(d.x + 0.68))) * smoothstep(-0.25, 0.20, d.y);
-    float rightKeyStrip = (1.0 - smoothstep(0.10 - sharpEdge * 0.4, 0.20 + sharpEdge, abs(d.x - 0.72))) * (1.0 - smoothstep(0.18, 0.36 + sharpEdge, abs(d.y - 0.16)));
-    float negFill = mix(0.24, 1.0, smoothstep(0.01, 0.16 + sharpEdge, abs(d.y - 0.01)));
+    float topStrip = smoothstep(0.40 - sharpEdge, 0.58 + sharpEdge, d.y) * exp(-pow(d.x / (0.58 + sharpEdge * 0.8), 2.0));
+    float leftRimStrip = exp(-pow((d.x + 0.68) / (0.16 + sharpEdge * 0.65), 2.0)) * smoothstep(-0.30, 0.24 + sharpEdge * 0.3, d.y);
+    float rightKeyStrip = exp(-pow((d.x - 0.72) / (0.15 + sharpEdge * 0.65), 2.0)) * exp(-pow((d.y - 0.16) / (0.28 + sharpEdge * 0.65), 2.0));
+    float negFill = mix(0.24, 1.0, smoothstep(0.01, 0.20 + sharpEdge, abs(d.y - 0.01)));
     vec3 col = baseCol * negFill
-      + mix(vec3(1.0), sunCol, 0.38) * topStrip * mix(1.35, 0.28, rough)
-      + rimCol * leftRimStrip * mix(1.55, 0.32, rough)
-      + sunCol * rightKeyStrip * mix(1.25, 0.24, rough)
+      + mix(vec3(1.0), sunCol, 0.38) * topStrip * mix(1.35, 0.28, rClamped)
+      + rimCol * leftRimStrip * mix(1.55, 0.32, rClamped)
+      + sunCol * rightKeyStrip * mix(1.25, 0.24, rClamped)
       + sunLobe * 0.85;
     return max(col, vec3(0.0));
   }
   if (style < 2.5) {
-    // High-key studio cyclorama softbox + twin side reflectors + floor bounce
-    float ceilBox = smoothstep(0.32 - sharpEdge, 0.48 + sharpEdge, d.y);
-    float sideCards = 1.0 - smoothstep(0.16 - sharpEdge * 0.4, 0.30 + sharpEdge, abs(abs(d.x) - 0.78));
+    // High-key studio cyclorama softbox + twin feathered side reflectors + floor bounce
+    float ceilBox = smoothstep(0.30 - sharpEdge, 0.50 + sharpEdge, d.y);
+    float sideCards = exp(-pow((abs(d.x) - 0.78) / (0.20 + sharpEdge * 0.7), 2.0));
     vec3 col = mix(groundCol * 0.85, skyCol * 0.48, elev)
-      + (skyCol + vec3(0.45)) * ceilBox * mix(1.45, 0.42, rough)
-      + mix(rimCol, sunCol, d.x * 0.5 + 0.5) * sideCards * mix(1.10, 0.26, rough)
+      + (skyCol + vec3(0.45)) * ceilBox * mix(1.45, 0.42, rClamped)
+      + mix(rimCol, sunCol, d.x * 0.5 + 0.5) * sideCards * mix(1.10, 0.26, rClamped)
       + sunLobe;
     return max(col, vec3(0.0));
   }
@@ -720,15 +721,17 @@ void surfStone(vec2 p, vec3 baseTint, vec2 tileSize, vec3 N, out vec3 albedo, ou
   outN = _mtBump(N, clamp(g, vec2(-0.40), vec2(0.40)), 0.20);
 }
 void surfBrushedMetal(vec2 p, vec3 baseTint, vec2 stretch, vec3 N, out vec3 albedo, out float rough, out float metal, out vec3 outN) {
+  float footprint = length(fwidth(p * stretch));
+  float aa = 1.0 / (1.0 + footprint * 2.2);
   float w = _mtFbm2(p * 1.8, 3) * 0.18;
-  float fine = _mtNoise2(vec2(p.x * stretch.x + w, p.y * stretch.y - w)) - 0.5;
-  float micro = _mtNoise2(vec2(p.x * stretch.x * 3.2, p.y * stretch.y * 2.1 + w * 1.4)) - 0.5;
+  float fine = (_mtNoise2(vec2(p.x * stretch.x + w, p.y * stretch.y - w)) - 0.5) * (0.35 + 0.65 * aa);
+  float micro = (_mtNoise2(vec2(p.x * stretch.x * 3.2, p.y * stretch.y * 2.1 + w * 1.4)) - 0.5) * aa * aa;
   float streak = fine * 0.68 + micro * 0.32;
   albedo = max(baseTint * (1.0 + streak * 0.16), vec3(0.01));
-  rough = clamp(0.22 - streak * 0.09, 0.10, 0.55);
+  rough = clamp(0.22 - streak * 0.09 + (1.0 - aa) * 0.08, 0.10, 0.58);
   metal = 0.92;
-  vec2 g = vec2(dFdx(streak), dFdy(streak)) * 8.0;
-  outN = _mtBump(N, clamp(g, vec2(-0.25), vec2(0.25)), 0.10);
+  vec2 g = vec2(dFdx(streak), dFdy(streak)) * (6.2 * aa);
+  outN = _mtBump(N, clamp(g, vec2(-0.18), vec2(0.18)), 0.085);
 }
 vec3 surfFilmTint(vec3 col, vec3 shadowTint, vec3 highlightTint) {
   float lum = dot(max(col, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));

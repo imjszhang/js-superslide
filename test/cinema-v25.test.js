@@ -7,6 +7,8 @@ import * as THREE from "three";
 import {
   createStage,
   createDepthTransition,
+  createInstancedField,
+  createParametricSurface,
   createSurfaceRibbon,
   GLSL_MEDIUM,
   GLSL_OPTICS,
@@ -21,6 +23,7 @@ import {
   fontCss,
 } from "../packages/superslide/src/index.js";
 import { extractCharsFromSource, extractDeckCharacters, buildDeckFontSubsets } from "../cli/font-subset.js";
+import { analyzeSceneCraft } from "../cli/oracle.js";
 
 function makeMockCtx() {
   const targets = [];
@@ -486,4 +489,135 @@ test("Cinema v3.1: distance-softened organic gobo, stage.volumetrics raymarch + 
   stg.dispose();
   assert.equal(allocatedVolRt.freed, true);
   assert.equal(vol._disposed, true);
+});
+
+test("Cinema v3.2: non-window gobos, cone/maskGLSL volumetrics, material shade hook, Gaussian env strips, bandlimited metal, dual-radius refract blur, instanced warning, wrapU stitching, rise clip release, and axis-tick prose exemption", () => {
+  // Smooth Gaussian env radiance & fwidth-bandlimited brushed metal
+  assert.ok(GLSL_OPTICS.includes("sqrt(rClamped)"));
+  assert.ok(GLSL_MATERIALS.includes("fwidth(p * stretch)"));
+
+  // TextBlock rise releases clipping when settled
+  const textSrc = fs.readFileSync(path.resolve("packages/superslide/src/text.js"), "utf8");
+  assert.ok(textSrc.includes("tin < 0.999 || tout > 0.001 ? 1 : 0"));
+
+  // Non-window gobo modes (slit/cone/crevasse) & material custom shade + stageFog + thickness
+  const { ctx, passes } = makeMockCtx();
+  const stg = createStage(ctx, { ibl: "none", gobo: { type: "slit", bar: 0.08 }, refractBlur: 1.3 });
+  assert.equal(stg.sharedUniforms.uGoboType.value, 5);
+  stg.setLight({ gobo: "cone" });
+  assert.equal(stg.sharedUniforms.uGoboType.value, 6);
+  stg.setLight({ gobo: "crevasse" });
+  assert.equal(stg.sharedUniforms.uGoboType.value, 7);
+
+  const customMat = stg.material({
+    surface: `s.albedo = vec3(0.2, 0.7, 0.8); s.thickness = 0.6;`,
+    shade: `o = vec4(stageFog(s.albedo, vWorld), 0.9);`,
+  });
+  assert.ok(customMat.fragmentShader.includes("uniform mat4 viewMatrix;"));
+  assert.ok(customMat.fragmentShader.includes("vec3 stageFog("));
+  assert.ok(customMat.fragmentShader.includes("float thickness;"));
+  assert.ok(customMat.fragmentShader.includes("o = vec4(stageFog(s.albedo, vWorld), 0.9);"));
+  assert.ok(!customMat.fragmentShader.includes("vec3 lit = stageShade(s, vWorld, vNormal, vShadowCoord);"));
+
+  // Localized cone volumetric + custom maskGLSL & auto-declared uniform
+  const vol = stg.volumetrics({
+    mode: "cone",
+    origin: [0, 5, 0],
+    dir: [0, -1, 0],
+    coneAngle: 0.45,
+    coneSoftness: 0.2,
+    range: 12,
+    maskGLSL: `float volMask(vec3 p, vec3 L) { return smoothstep(0.0, 2.0, p.y) * uPulse; }`,
+    uniforms: { uPulse: 0.85 },
+  });
+  assert.equal(vol.uniforms.uVolMode.value, 1);
+  assert.equal(vol.uniforms.uPulse.value, 0.85);
+  vol.set({ mode: "directional", range: 16 });
+  assert.equal(vol.uniforms.uVolMode.value, 0);
+  assert.equal(vol.uniforms.uVolConeParams.value.z, 16);
+
+  // Dual-radius 4-pass separable refraction blur
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  glass.userData.refractive = true;
+  stg.add(glass);
+  let blurRenders = 0;
+  const origPass = ctx.gfx.pass;
+  ctx.gfx.pass = (frag, uniforms, opts) => {
+    const p = origPass(frag, uniforms, opts);
+    if (frag.includes("0.227027")) {
+      const origR = p.render;
+      p.render = (...a) => {
+        blurRenders++;
+        return origR(...a);
+      };
+    }
+    return p;
+  };
+  stg.render({ id: "out" }, { t: 0.5 });
+  assert.equal(blurRenders, 4, "refraction frosted map should run dual-radius (4 separable) Gaussian passes");
+  assert.ok(vol.marchPass.frag.includes("uniform float uPulse;"));
+  assert.ok(vol.marchPass.frag.includes("volMask(p, lightDir)"));
+
+  // createInstancedField warns loudly when RawShaderMaterial lacks instanceMatrix
+  const warned = [];
+  const origWarn = console.warn;
+  console.warn = (m) => warned.push(String(m));
+  const box = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  const badMat = stg.material({ surface: `s.albedo = vec3(1.0);` });
+  const goodMat = stg.material({ instanced: true, surface: `s.albedo = vec3(1.0);` });
+  try {
+    const mBad = createInstancedField(box, badMat, 8);
+    const mGood = createInstancedField(box, goodMat, 8);
+    mBad.geometry.dispose();
+    mGood.geometry.dispose();
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(warned.length, 1);
+  assert.ok(warned[0].includes("instanceMatrix"));
+
+  // createParametricSurface wrapU stitches periodic seam normals smoothly on closed deformed cylinder
+  const cyl = createParametricSurface(
+    16,
+    4,
+    (u, v) => {
+      const a = u * Math.PI * 2;
+      const r = 1 + 0.25 * Math.sin(a * 3 + 0.4);
+      return [Math.cos(a) * r, v * 2, Math.sin(a) * r];
+    },
+    { wrapU: true }
+  );
+  const nAttr = cyl.getAttribute("normal");
+  const row2Start = 2 * 17;
+  const row2End = row2Start + 16;
+  assert.ok(Math.abs(nAttr.getX(row2Start) - nAttr.getX(row2End)) < 1e-5);
+  assert.ok(Math.abs(nAttr.getZ(row2Start) - nAttr.getZ(row2End)) < 1e-5);
+  cyl.dispose();
+
+  // analyzeSceneCraft exempts compact numeric/unit axis ticks from PROSE_OVERLOAD
+  const craftOk = analyzeSceneCraft([
+    {
+      id: "lab",
+      medium: "world",
+      legibility: {
+        blockCount: 4,
+        craft: { totalChars: 71, maxBlockLines: 2, scaleRatio: 3.0 },
+        blocks: [
+          { text: "Nothing vanished. Ice locked the sky.", chars: 32 },
+          { text: "Twenty four hours of pruning.", chars: 25 },
+          { text: "0 m", chars: 2 },
+          { text: "3,270 m", chars: 6 },
+          { text: "420 ppm", chars: 6 },
+        ],
+      },
+      samples: [],
+    },
+  ]);
+  assert.equal(craftOk.perScene[0].issues.some((i) => i.code === "PROSE_OVERLOAD"), false);
+
+  box.dispose();
+  glass.geometry.dispose();
+  glass.material.dispose();
+  assert.ok(passes.length > 0);
+  stg.dispose();
 });

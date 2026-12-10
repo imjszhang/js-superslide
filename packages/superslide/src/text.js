@@ -626,7 +626,7 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
           });
         } else if (style === "rise") {
           out.dy = (1 - ei) * g.size * 1.15 - eo * g.size * 1.15;
-          out.clip = 1;
+          out.clip = tin < 0.999 || tout > 0.001 ? 1 : 0;
           out.alpha = tin > 0 ? 1 : 0;
         } else if (style === "blur") {
           out.alpha = ease.out2(tin) * (1 - eo);
@@ -793,13 +793,23 @@ float _tsGobo(vec3 wp,vec3 L){
     float side=smoothstep(bar*1.5,bar*1.5+soft,0.5-abs(f.x));
     float archTop=1.0-smoothstep(0.32-bar,0.32-bar+soft,length(vec2(f.x,max(0.0,f.y-0.55))));
     mask=side*archTop*smoothstep(0.02,0.06,f.y);
-  }else{
+  }else if(uGoboType<4.5){
     float sw=uTime*uGoboOrganic.w;
     vec2 cp=guv*2.8+vec2(sin(sw+guv.y*1.3),cos(sw*0.78+guv.x*1.1))*0.14;
     float n=_tsNoise(cp)*0.62+_tsNoise(cp*2.28+vec2(3.1,1.7))*0.38;
     mask=smoothstep(0.42-soft,0.58+soft,n);
+  }else if(uGoboType<5.5){
+    float wSlit=max(0.02,bar*1.8+soft*1.4);
+    mask=exp(-pow(guv.x/wSlit,2.0));
+  }else if(uGoboType<6.5){
+    float rad=max(0.02,bar*3.0);
+    mask=1.0-smoothstep(rad,rad+soft*2.8,length(guv));
+  }else{
+    float warp=(_tsNoise(vec2(guv.y*1.9,1.3))-0.5)*0.42+(_tsNoise(vec2(guv.y*5.2,4.7))-0.5)*0.14;
+    float wHalf=max(0.03,bar*2.2)*(0.7+0.6*_tsNoise(vec2(guv.y*1.1+2.0,0.5)));
+    mask=1.0-smoothstep(wHalf,wHalf+soft*1.8,abs(guv.x+warp));
   }
-  if(uGoboOrganic.x>1e-4&&uGoboType<3.5){
+  if(uGoboOrganic.x>1e-4&&abs(uGoboType-4.0)>0.5){
     float sw=uTime*uGoboOrganic.w;
     vec2 fp=guv*max(0.15,uGoboOrganic.y);
     fp+=vec2(sin(sw*0.92+fp.y*1.45)*0.16+sin(sw*1.73-fp.x*0.8)*0.05,cos(sw*0.74+fp.x*1.25)*0.12);

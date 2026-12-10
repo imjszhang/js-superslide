@@ -420,8 +420,19 @@ export function analyzeSceneCraft(scenesAudit = []) {
     const tone = summarizeSampleTone(endSample);
 
     const sceneIssues = [];
-    if (totalChars > 65 || maxBlockLines >= 4) {
-      const msg = `Scene "${id}" has heavy screen prose (${totalChars} chars, max ${maxBlockLines} lines) — move prose to notes[].`;
+    const blocks = Array.isArray(item.legibility?.blocks) ? item.legibility.blocks : null;
+    const axisTickRe =
+      /^[\s~≈<>≤≥±+\-−0-9.,/:×x%°µμ]+(m|cm|mm|km|nm|s|ms|h|hr|hrs|min|yr|yrs|kyr|myr|ppm|ppb|hz|khz|mhz|°c|°f|k|pa|kpa|mpa|bar|g|kg|mg|l|ml|%)?$/i;
+    const proseChars = blocks
+      ? blocks.reduce((sum, b) => {
+          const txt = String(b?.text || "").trim();
+          const ch = b?.chars ?? txt.replace(/\s+/g, "").length;
+          if (ch <= 10 && axisTickRe.test(txt)) return sum;
+          return sum + ch;
+        }, 0)
+      : totalChars;
+    if (proseChars > 65 || maxBlockLines >= 4) {
+      const msg = `Scene "${id}" has heavy screen prose (${proseChars} chars, max ${maxBlockLines} lines) — move prose to notes[].`;
       sceneIssues.push({ code: "PROSE_OVERLOAD", detail: msg });
       warnings.push(msg);
     }

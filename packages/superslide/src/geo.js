@@ -79,6 +79,16 @@ export function createInstancedField(
   { extraAttrs = { aInstA: 4 }, frustumCulled = false, castShadow = true, receiveShadow = true } = {}
 ) {
   const n = Math.max(0, Math.floor(count));
+  if (
+    n > 1 &&
+    material?.isRawShaderMaterial &&
+    typeof material.vertexShader === "string" &&
+    !/\binstanceMatrix\b/.test(material.vertexShader)
+  ) {
+    console.warn(
+      "[superslide] createInstancedField(): RawShaderMaterial vertexShader lacks `instanceMatrix` — pass `{ instanced: true }` to `stage.material()` or every instance will render stacked at the origin."
+    );
+  }
   const geo = baseGeo.clone();
   const arrays = {};
   for (const [name, size] of Object.entries(extraAttrs || {})) {
@@ -147,7 +157,12 @@ export function createInstancedField(
  * Build a subdivided horizontal or parametric surface mesh `(u, v) in [0, 1]^2 -> [x, y, z]`
  * with automatically computed smooth vertex normals.
  */
-export function createParametricSurface(segU, segV, evalPoint, { flipWinding = false } = {}) {
+export function createParametricSurface(
+  segU,
+  segV,
+  evalPoint,
+  { flipWinding = false, wrapU = false, wrapV = false } = {}
+) {
   const cols = Math.max(1, Math.floor(segU));
   const rows = Math.max(1, Math.floor(segV));
   const vCount = (cols + 1) * (rows + 1);
@@ -198,6 +213,33 @@ export function createParametricSurface(segU, segV, evalPoint, { flipWinding = f
   geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeVertexNormals();
+  if (wrapU || wrapV) {
+    const nAttr = geo.getAttribute("normal");
+    const stitchPair = (idxA, idxB) => {
+      const nx = nAttr.getX(idxA) + nAttr.getX(idxB);
+      const ny = nAttr.getY(idxA) + nAttr.getY(idxB);
+      const nz = nAttr.getZ(idxA) + nAttr.getZ(idxB);
+      const len = Math.hypot(nx, ny, nz);
+      if (len > 1e-6) {
+        const ix = nx / len;
+        const iy = ny / len;
+        const iz = nz / len;
+        nAttr.setXYZ(idxA, ix, iy, iz);
+        nAttr.setXYZ(idxB, ix, iy, iz);
+      }
+    };
+    if (wrapU) {
+      for (let j = 0; j <= rows; j++) {
+        stitchPair(j * stride, j * stride + cols);
+      }
+    }
+    if (wrapV) {
+      for (let i = 0; i <= cols; i++) {
+        stitchPair(i, rows * stride + i);
+      }
+    }
+    nAttr.needsUpdate = true;
+  }
   geo.computeBoundingSphere();
   return geo;
 }
