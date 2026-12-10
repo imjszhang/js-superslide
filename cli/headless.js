@@ -616,11 +616,17 @@ export async function runVerify(
       ];
 
       let boundaryInfo = null;
+      let platesStart = null;
+      let platesEnd = null;
+      let depthProbe = null;
       for (const [prog, cellIdx, cellLabel] of sheetStops) {
         await browser.cdp.eval(`window.__deck.test.transSeek(${prog})`);
         if (prog === 0.02) {
           boundaryInfo = await browser.cdp.eval(
             `window.__deck.test.auditBoundary(${JSON.stringify(sc.id)})`
+          );
+          platesStart = await browser.cdp.eval(
+            `window.__deck.test.sampleTransitionPlates(96, 54)`
           );
         }
         const key = `p${String(Math.round(prog * 100)).padStart(2, "0")}`;
@@ -633,6 +639,14 @@ export async function runVerify(
         }
         if (prog === 0.50) {
           await captureScreenshot(browser.cdp, midPath, { format: "png" });
+          depthProbe = await browser.cdp.eval(
+            `window.__deck.test.probeDepthSensitivity(96, 54)`
+          );
+        }
+        if (prog === 0.98) {
+          platesEnd = await browser.cdp.eval(
+            `window.__deck.test.sampleTransitionPlates(96, 54)`
+          );
         }
       }
 
@@ -661,6 +675,7 @@ export async function runVerify(
           hasCarryA: false,
           hasCarryB: false,
         }),
+        hasDepth: depthProbe ? Boolean(depthProbe.hasDepth) : undefined,
         reverseOk,
         seamStrip: seamPath,
         samples: {
@@ -668,9 +683,14 @@ export async function runVerify(
           p02: sampleAt.p02,
           p25: sampleAt.p25,
           p50: sampleAt.p50,
+          p50Flat: depthProbe?.flatRgb ? { rgb: depthProbe.flatRgb } : null,
           p75: sampleAt.p75,
           p98: sampleAt.p98,
           bStart: bStartSample,
+          plateAStart: platesStart?.a ? { rgb: platesStart.a } : null,
+          plateAEnd: platesEnd?.a ? { rgb: platesEnd.a } : null,
+          plateBStart: platesStart?.b ? { rgb: platesStart.b } : null,
+          plateBEnd: platesEnd?.b ? { rgb: platesEnd.b } : null,
         },
       });
 

@@ -1199,6 +1199,64 @@ export async function createDeck({
         }
       },
 
+      sampleTransitionPlates(w = 96, h = 54) {
+        if (!trans) return null;
+        gfx.present(rtA, elapsed, 0);
+        const a = deck.test.sampleFrame(w, h).rgb;
+        gfx.present(rtB, elapsed, 0);
+        const b = deck.test.sampleFrame(w, h).rgb;
+        gfx.present(rtOut, elapsed, black);
+        return { a, b };
+      },
+
+      probeDepthSensitivity(w = 96, h = 54) {
+        if (!trans) return null;
+        const tDef = trans.T?.def || {};
+        if (!tDef.needsDepth) return null;
+        const fromSlot = slots[trans.from];
+        const toSlot = slots[trans.to];
+        const rev = trans.reverse;
+        const slotA = rev ? toSlot : fromSlot;
+        const slotB = rev ? fromSlot : toSlot;
+        const pNorm = rev ? 1 - trans.p : trans.p;
+        const depthA = slotA.s._depth?.texture || null;
+        const depthB = slotB.s._depth?.texture || null;
+        const hasDepthA = Boolean(depthA);
+        const hasDepthB = Boolean(depthB);
+        if (!hasDepthA && !hasDepthB) {
+          return { hasDepth: false, hasDepthA: false, hasDepthB: false, flatRgb: null };
+        }
+        const basePayload = {
+          A: rtA,
+          B: rtB,
+          depthA,
+          depthB,
+          nearA: slotA.s._depth?.near ?? 0.1,
+          farA: slotA.s._depth?.far ?? 80,
+          nearB: slotB.s._depth?.near ?? 0.1,
+          farB: slotB.s._depth?.far ?? 80,
+          p: pNorm,
+          out: rtOut,
+          a: slotA,
+          b: slotB,
+          sa: slotA.s,
+          sb: slotB.s,
+          time: elapsed,
+        };
+        let flatRgb = null;
+        try {
+          trans.T.inst.render({ ...basePayload, depthA: null, depthB: null, probeFlatDepth: true });
+          renderHud(rtOut);
+          gfx.present(rtOut, elapsed, black);
+          flatRgb = deck.test.sampleFrame(w, h).rgb;
+        } finally {
+          trans.T.inst.render(basePayload);
+          renderHud(rtOut);
+          gfx.present(rtOut, elapsed, black);
+        }
+        return { hasDepth: true, hasDepthA, hasDepthB, flatRgb };
+      },
+
       async auditBoundary(targetSceneId) {
         const idx = scenes.findIndex((sc) => sc.id === targetSceneId);
         if (idx <= 0) throw new Error(`Cannot audit boundary: ${targetSceneId}`);
@@ -1219,7 +1277,18 @@ export async function createDeck({
         const areaRatio = Number((areaB / areaA).toFixed(3));
 
         let portal = null;
-        if (trName === "portal-in" || trName === "portal-out") {
+        const transitionKind =
+          tr.def.kind ||
+          (trName === "fade"
+            ? "fade"
+            : trName === "portal-in" || trName === "portal-out"
+              ? "portal"
+              : tr.def.needsDepth
+                ? "depth"
+                : tr.def.live || tr.def.liveA || tr.def.liveB
+                  ? "live"
+                  : "shader");
+        if (transitionKind === "portal" || trName === "portal-in" || trName === "portal-out") {
           const hookFn =
             trName === "portal-in" ? toSlot.inst?.portal?.in : fromSlot.inst?.portal?.out;
           const hookSlot = trName === "portal-in" ? toSlot : fromSlot;
@@ -1262,6 +1331,8 @@ export async function createDeck({
           from: fromSlot.def.id,
           to: toSlot.def.id,
           transition: trName,
+          transitionKind,
+          declaredContinuity: toSlot.def?.narrative?.continuity || null,
           dur: tr.def.dur,
           linked: tr.def.linked ?? (trName !== "fade"),
           hasCarryA: Boolean(cA.hasHook),

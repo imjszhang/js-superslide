@@ -406,11 +406,95 @@ function resolveFocusPoint(focus, fallback) {
   return fallback;
 }
 
+function applyTransitionShot(base, spec, rawT, invertWeight) {
+  if (!spec || typeof spec !== "object") return base;
+  const win = Array.isArray(spec.window) ? spec.window : [0, 1];
+  const w0 = Number.isFinite(win[0]) ? win[0] : 0;
+  const w1 = Number.isFinite(win[1]) ? win[1] : 1;
+  const span = Math.max(1e-5, w1 - w0);
+  const norm = clamp((rawT - w0) / span, 0, 1);
+  const eFn = typeof spec.ease === "function" ? spec.ease : ease.io3;
+  const k = clamp(eFn(norm), 0, 1);
+  const weight = invertWeight ? 1 - k : k;
+  if (weight <= 0) return base;
+
+  const hasTarget = Array.isArray(spec.target);
+  const goalTarget = hasTarget
+    ? spec.target.slice()
+    : [
+        base.target[0] + (spec.offsetTarget?.[0] ?? 0),
+        base.target[1] + (spec.offsetTarget?.[1] ?? 0),
+        base.target[2] + (spec.offsetTarget?.[2] ?? 0),
+      ];
+
+  let goalPos = Array.isArray(spec.pos)
+    ? spec.pos.slice()
+    : [
+        base.pos[0] + (spec.offsetPos?.[0] ?? 0),
+        base.pos[1] + (spec.offsetPos?.[1] ?? 0),
+        base.pos[2] + (spec.offsetPos?.[2] ?? 0),
+      ];
+
+  const goalLogDist =
+    typeof spec.logDist === "number"
+      ? Math.max(1e-3, spec.logDist)
+      : typeof spec.logDistScale === "number"
+        ? Math.max(1e-3, spec.logDistScale)
+        : 1;
+  if (Array.isArray(spec.pos) && Math.abs(goalLogDist - 1) > 1e-4) {
+    goalPos = [
+      goalTarget[0] + (goalPos[0] - goalTarget[0]) * goalLogDist,
+      goalTarget[1] + (goalPos[1] - goalTarget[1]) * goalLogDist,
+      goalTarget[2] + (goalPos[2] - goalTarget[2]) * goalLogDist,
+    ];
+  }
+
+  let pos = [
+    lerp(base.pos[0], goalPos[0], weight),
+    lerp(base.pos[1], goalPos[1], weight),
+    lerp(base.pos[2], goalPos[2], weight),
+  ];
+  const target = [
+    lerp(base.target[0], goalTarget[0], weight),
+    lerp(base.target[1], goalTarget[1], weight),
+    lerp(base.target[2], goalTarget[2], weight),
+  ];
+  if (!Array.isArray(spec.pos) && typeof spec.logDistScale === "number" && Math.abs(goalLogDist - 1) > 1e-4) {
+    const ds = Math.exp(lerp(0, Math.log(goalLogDist), weight));
+    pos = [
+      target[0] + (pos[0] - target[0]) * ds,
+      target[1] + (pos[1] - target[1]) * ds,
+      target[2] + (pos[2] - target[2]) * ds,
+    ];
+  }
+
+  const goalFov = typeof spec.fov === "number" ? spec.fov : base.fov + (spec.offsetFov ?? 0);
+  const goalRoll = typeof spec.roll === "number" ? spec.roll : base.roll + (spec.offsetRoll ?? 0);
+  const goalAperture = typeof spec.aperture === "number" ? spec.aperture : base.aperture;
+  const goalMaxBlur = typeof spec.maxBlur === "number" ? spec.maxBlur : base.maxBlur;
+  const goalFocus = spec.focus !== undefined ? resolveFocusPoint(spec.focus, goalTarget) : hasTarget || spec.offsetTarget ? goalTarget : base.focus;
+
+  return {
+    pos,
+    target,
+    fov: lerp(base.fov, goalFov, weight),
+    roll: lerp(base.roll, goalRoll, weight),
+    aperture: lerp(base.aperture, goalAperture, weight),
+    maxBlur: lerp(base.maxBlur, goalMaxBlur, weight),
+    focus: [
+      lerp(base.focus[0], goalFocus[0], weight),
+      lerp(base.focus[1], goalFocus[1], weight),
+      lerp(base.focus[2], goalFocus[2], weight),
+    ],
+  };
+}
+
 /**
  * Evaluate a deterministic beat-indexed cinema camera director track with Catmull-Rom spline motion,
- * logarithmic distance pulls (\`logDist\`), FOV & roll interpolation, and automatic Euclidean \`focusDist\`.
+ * logarithmic distance pulls (\`logDist\`), FOV & roll interpolation, optional stateless \`enter\`/\`exit\`
+ * transition camera segments anchored cleanly to the live beat state, and automatic Euclidean \`focusDist\`.
  */
-export function evalDirector(s, shots = [], { beats = null, spline = true } = {}) {
+export function evalDirector(s, shots = [], { beats = null, spline = true, enter = null, exit = null } = {}) {
   if (!shots || shots.length === 0) {
     return { pos: [0, 1.5, 6], target: [0, 1, 0], fov: 36, roll: 0, aperture: 0, focusDist: 6, maxBlur: 0.0085 };
   }
@@ -517,6 +601,19 @@ export function evalDirector(s, shots = [], { beats = null, spline = true } = {}
     focus = [lerp(f1[0], f2[0], u), lerp(f1[1], f2[1], u), lerp(f1[2], f2[2], u)];
   }
 
-  const focusDist = Math.max(0.25, Math.hypot(pos[0] - focus[0], pos[1] - focus[1], pos[2] - focus[2]));
-  return { pos, target, fov, roll, aperture, focusDist, maxBlur, focus };
+  let state = { pos, target, fov, roll, aperture, maxBlur, focus };
+  const sEnter = typeof s?.enter === "number" ? s.enter : 1;
+  const sExit = typeof s?.exit === "number" ? s.exit : 0;
+  if (enter && sEnter < 1) {
+    state = applyTransitionShot(state, enter, sEnter, true);
+  }
+  if (exit && sExit > 0) {
+    state = applyTransitionShot(state, exit, sExit, false);
+  }
+
+  const focusDist = Math.max(
+    0.25,
+    Math.hypot(state.pos[0] - state.focus[0], state.pos[1] - state.focus[1], state.pos[2] - state.focus[2])
+  );
+  return { ...state, focusDist };
 }

@@ -306,6 +306,7 @@ export function createSurfaceTransition({
     },
   });
 
+  tr.kind = "surface";
   tr.linked = linked;
   return tr;
 }

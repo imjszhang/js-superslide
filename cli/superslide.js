@@ -689,8 +689,12 @@ async function main() {
         bCont?.ghostRatio !== null && bCont?.ghostRatio !== undefined
           ? ` ghost=${Math.round(bCont.ghostRatio * 100)}%`
           : "";
+      const depthStr =
+        bCont?.depthEffectDiff !== null && bCont?.depthEffectDiff !== undefined
+          ? ` depthDiff=${bCont.depthEffectDiff}`
+          : "";
       const contStr = bCont
-        ? ` | seamIn=${bCont.seamInDiff} seamOut=${bCont.seamOutDiff}${ghostStr} score=${bCont.score}/100`
+        ? ` | seamIn=${bCont.seamInDiff} seamOut=${bCont.seamOutDiff}${ghostStr}${depthStr} score=${bCont.score}/100`
         : "";
       const seamFile = tr.seamStrip ? ` + ${path.basename(tr.seamStrip)}` : "";
       console.log(

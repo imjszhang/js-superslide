@@ -683,6 +683,72 @@ export function analyzeBoundaryContinuity(boundaries = []) {
       );
     }
 
+    const transitionKind =
+      b.transitionKind ||
+      (b.transition === "fade"
+        ? "fade"
+        : b.transition === "portal-in" || b.transition === "portal-out"
+          ? "portal"
+          : "shader");
+    const declaredContinuity = b.declaredContinuity || null;
+    const depthEffectDiff =
+      s.p50?.rgb && s.p50Flat?.rgb
+        ? computeRgbDiff(s.p50.rgb, s.p50Flat.rgb)
+        : typeof b.depthEffectDiff === "number"
+          ? Number(b.depthEffectDiff.toFixed(4))
+          : null;
+    const plateMotionA =
+      s.plateAStart?.rgb && s.plateAEnd?.rgb
+        ? computeRgbDiff(s.plateAStart.rgb, s.plateAEnd.rgb)
+        : typeof b.plateMotionA === "number"
+          ? Number(b.plateMotionA.toFixed(4))
+          : null;
+    const plateMotionB =
+      s.plateBStart?.rgb && s.plateBEnd?.rgb
+        ? computeRgbDiff(s.plateBStart.rgb, s.plateBEnd.rgb)
+        : typeof b.plateMotionB === "number"
+          ? Number(b.plateMotionB.toFixed(4))
+          : null;
+    // Calibrated empirically against decorative 0.03-0.08 depth-jitter 2D wipes (0.002-0.019 RGB diff at p=0.50).
+    const DEPTH_EFFECT_MIN = 0.025;
+    const isShallowDepth =
+      transitionKind === "depth" &&
+      b.hasDepth !== false &&
+      depthEffectDiff !== null &&
+      depthEffectDiff < DEPTH_EFFECT_MIN;
+    if (isShallowDepth) {
+      const bothFrozen =
+        plateMotionA !== null &&
+        plateMotionB !== null &&
+        plateMotionA < 0.01 &&
+        plateMotionB < 0.01;
+      const frozenNote = bothFrozen
+        ? ` Both raw scene plates also stay nearly static (plateA=${plateMotionA}, plateB=${plateMotionB}).`
+        : "";
+      addIssue(
+        "WARN",
+        "SHALLOW_DEPTH_WIPE",
+        `Depth transition "${b.transition}" barely reacts to scene depth at p=0.50 (depthEffectDiff=${depthEffectDiff} < ${DEPTH_EFFECT_MIN}), behaving like a 2D wipe.${frozenNote}`,
+        14
+      );
+    }
+
+    if (declaredContinuity === "portal") {
+      const portalWired =
+        Boolean(b.portal?.validQuad) ||
+        transitionKind === "live" ||
+        Boolean(b.hasCarryA || b.hasCarryB) ||
+        (transitionKind === "depth" && (depthEffectDiff === null || depthEffectDiff >= DEPTH_EFFECT_MIN));
+      if (!portalWired) {
+        addIssue(
+          "WARN",
+          "DECLARED_PORTAL_UNWIRED",
+          `Scene "${b.to}" declares narrative.continuity="portal" but "${b.transition}" lacks a valid 3D portal quad, liveTarget handoff, carry() anchor, or meaningful depth separation.`,
+          12
+        );
+      }
+    }
+
     if (b.reverseOk === false) {
       addIssue("FAIL", "REVERSE_ERROR", `Reverse transition smoke check threw error on ${b.from} <- ${b.to}.`, 30);
     }
@@ -693,6 +759,8 @@ export function analyzeBoundaryContinuity(boundaries = []) {
       from: b.from,
       to: b.to,
       transition: b.transition,
+      transitionKind,
+      declaredContinuity,
       dur: b.dur,
       linked: Boolean(b.linked),
       seamInDiff,
@@ -700,6 +768,9 @@ export function analyzeBoundaryContinuity(boundaries = []) {
       midSteps,
       totalMid,
       ghostRatio: ghost?.ghostRatio ?? null,
+      depthEffectDiff,
+      plateMotionA,
+      plateMotionB,
       maxMidShare,
       lumaJump,
       hasCarryA: Boolean(b.hasCarryA),

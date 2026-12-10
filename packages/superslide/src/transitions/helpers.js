@@ -147,10 +147,12 @@ export function createPortalCompositor(ctx) {
   const mip = mipSampler(ctx);
   const H = new THREE.Matrix3();
   const shadeVec = new THREE.Vector3(1, 1, 1);
+  const rimColVec = new THREE.Vector3(1, 1, 1);
+  const tmpColor = new THREE.Color();
 
   const pass = ctx.gfx.pass(
     GLSL_COLOR +
-      `uniform sampler2D tTop,tBase,tMip; uniform mat3 uH; uniform float uA,uCircle,uAsp; uniform vec2 uCCenter; uniform vec3 uShade;
+      `uniform sampler2D tTop,tBase,tMip; uniform mat3 uH; uniform float uA,uCircle,uAsp,uRimStrength; uniform vec2 uCCenter; uniform vec3 uShade,uRimColor;
       void main(){
         vec4 base=texture(tBase,vUv);
         vec3 q=uH*vec3(vUv*2.-1.,1.);
@@ -167,7 +169,9 @@ export function createPortalCompositor(ctx) {
           float maxR=mix(1.38,.43,uCircle);
           float soft=mix(.01,.048,uCircle);
           float cm=1.-smoothstep(maxR-soft,maxR,cr);
-          rimGlow=exp(-pow((cr-(maxR-soft*.42))/max(.014,soft*.50),2.))*uCircle*uA;
+          if(uRimStrength>0.001){
+            rimGlow=exp(-pow((cr-(maxR-soft*.42))/max(.014,soft*.50),2.))*uCircle*uA*uRimStrength;
+          }
           cov*=cm;
         }
         float k=cov*uA;
@@ -182,10 +186,22 @@ export function createPortalCompositor(ctx) {
         lt*=uShade;
         vec3 lb=toLin(clamp(base.rgb,0.,1.));
         bool id=k>.9995&&f<=0.&&rimGlow<=0.001&&all(lessThan(abs(uShade-1.),vec3(1e-4)));
-        vec3 comp=mix(lb,lt,k)+vec3(1.15,.82,.42)*rimGlow*.72;
+        vec3 comp=mix(lb,lt,k)+uRimColor*rimGlow;
         o=vec4(id?sharp:toSrgb(clamp(comp,0.,1.)),1.);
       }`,
-    { tTop: null, tBase: null, tMip: null, uH: H, uA: 1, uShade: shadeVec, uCircle: 0, uAsp: 16 / 9, uCCenter: new THREE.Vector2(0.5, 0.5) }
+    {
+      tTop: null,
+      tBase: null,
+      tMip: null,
+      uH: H,
+      uA: 1,
+      uShade: shadeVec,
+      uCircle: 0,
+      uAsp: 16 / 9,
+      uCCenter: new THREE.Vector2(0.5, 0.5),
+      uRimColor: rimColVec,
+      uRimStrength: 0,
+    }
   );
 
   return {
@@ -204,6 +220,18 @@ export function createPortalCompositor(ctx) {
       const cc = quadSpec.circleCenter;
       if (Array.isArray(cc)) pass.u.uCCenter.value.set(cc[0], cc[1]);
       else pass.u.uCCenter.value.set(0.5, 0.5);
+      const rc = quadSpec.rimColor;
+      if (Array.isArray(rc) && rc.length >= 3) {
+        rimColVec.set(rc[0], rc[1], rc[2]);
+      } else if (rc && typeof rc.r === "number") {
+        rimColVec.set(rc.r, rc.g, rc.b);
+      } else if (typeof rc === "string" || typeof rc === "number") {
+        tmpColor.set(rc);
+        rimColVec.set(tmpColor.r, tmpColor.g, tmpColor.b);
+      } else {
+        rimColVec.set(1, 1, 1);
+      }
+      pass.u.uRimStrength.value = Math.max(0, Number(quadSpec.rimStrength) || 0);
       const sh = quadSpec.shade ?? 1;
       if (Array.isArray(sh)) shadeVec.set(sh[0], sh[1], sh[2]);
       else shadeVec.set(sh, sh, sh);

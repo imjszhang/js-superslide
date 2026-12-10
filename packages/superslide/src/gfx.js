@@ -451,7 +451,7 @@ export function createGfx(canvas, { headless = false } = {}) {
     aoPass = gfx.pass(
       depthHelpers +
         `
-        uniform float uRadius, uBias;
+        uniform float uRadius, uBias, uContact;
         float aoIgn(vec2 p) {
           return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
         }
@@ -495,10 +495,41 @@ export function createGfx(canvas, { headless = false } = {}) {
             occ += ndd * rangeCheck;
             wSum += 1.0;
           }
-          float vis = clamp(1.0 - (occ / max(wSum, 1.0)) * 2.15, 0.12, 1.0);
+          float macroOcc = occ / max(wSum, 1.0);
+          float combinedOcc = macroOcc;
+          if (uContact > 1e-4) {
+            float microWorldRad = max(uRadius * 0.24, 0.04);
+            float minUvRad = max(px.x, px.y) * 2.5;
+            float microProjRad = clamp(microWorldRad / max(z0 * uTanHalf, 0.05), minUvRad, 0.028);
+            float grazing = 1.0 - clamp(abs(N.z), 0.0, 1.0);
+            float microBias = max(uBias * 0.35, 0.012) + grazing * 0.14;
+            float mOcc = 0.0;
+            float mSum = 0.0;
+            for (int j = 0; j < 6; j++) {
+              float fj = float(j);
+              float frac = (fj + 0.45) / 6.0;
+              float r = mix(minUvRad, microProjRad, sqrt(frac));
+              float ang = fj * 1.04719755 + rot * 1.37 + 0.52;
+              vec2 suv = vUv + vec2(cos(ang) / max(uAsp, 0.1), sin(ang)) * r;
+              if (suv.x <= 0.001 || suv.x >= 0.999 || suv.y <= 0.001 || suv.y >= 0.999) continue;
+              float sz = aoLinDepth(suv);
+              vec3 diff = aoViewPos(suv, sz) - P;
+              float dist = length(diff) + 1e-5;
+              vec3 dir = diff / dist;
+              float minSep = max(z0 * 0.0015, 0.003);
+              float sepMask = smoothstep(minSep, minSep * 3.0, dist);
+              float ndd = max(dot(N, dir) - microBias, 0.0);
+              float rangeCheck = smoothstep(microWorldRad * 1.35, microWorldRad * 0.12, dist);
+              mOcc += ndd * rangeCheck * sepMask;
+              mSum += 1.0;
+            }
+            float microOcc = mOcc / max(mSum, 1.0);
+            combinedOcc = max(macroOcc, microOcc * clamp(uContact, 0.0, 2.0) * 1.15);
+          }
+          float vis = clamp(1.0 - combinedOcc * 2.15, 0.12, 1.0);
           o = vec4(vis, vis, vis, 1.0);
         }`,
-      { tDepth: null, uNear: 0.1, uFar: 60.0, uTanHalf: 0.344, uAsp: 1.7778, uRadius: 0.85, uBias: 0.08 }
+      { tDepth: null, uNear: 0.1, uFar: 60.0, uTanHalf: 0.344, uAsp: 1.7778, uRadius: 0.85, uBias: 0.08, uContact: 0.55 }
     );
 
     aoBlurPass = gfx.pass(
@@ -695,6 +726,7 @@ export function createGfx(canvas, { headless = false } = {}) {
       ao = 0,
       aoRadius = 0.85,
       aoBias = 0.08,
+      aoContact = 0.55,
       shafts = null,
       aa = "none",
       time = 0,
@@ -712,6 +744,7 @@ export function createGfx(canvas, { headless = false } = {}) {
       aoPass.u.uAsp.value = asp;
       aoPass.u.uRadius.value = aoRadius;
       aoPass.u.uBias.value = aoBias;
+      aoPass.u.uContact.value = aoContact;
       aoPass.render(aoRt);
 
       aoBlurPass.u.tAo.value = aoRt.texture;

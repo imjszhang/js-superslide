@@ -586,6 +586,29 @@ float heightFogFactor(vec3 camPos, vec3 worldPos, float density, float heightFal
     : (exp(-y0 * b) - exp(-y1 * b)) / (dy * b);
   return clamp(1.0 - exp(-dist * density * clamp(integral, 0.0, 4.0)), 0.0, 0.95);
 }
+float contactPlaneAO(vec3 p, vec3 planeOrigin, vec3 planeNormal, float range, float strength) {
+  float h = max(dot(p - planeOrigin, normalize(planeNormal)), 0.0);
+  float t = smoothstep(0.0, max(range, 1e-4), h);
+  return mix(1.0 - clamp(strength, 0.0, 1.0), 1.0, t * (0.65 + 0.35 * t));
+}
+float contactAabbAO(vec3 p, vec3 boxMin, vec3 boxMax, float range, float strength) {
+  vec3 c = (boxMin + boxMax) * 0.5;
+  vec3 b = max((boxMax - boxMin) * 0.5, vec3(1e-4));
+  vec3 q = abs(p - c) - b;
+  float d = length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+  float t = smoothstep(0.0, max(range, 1e-4), max(d, 0.0));
+  return mix(1.0 - clamp(strength, 0.0, 1.0), 1.0, t * (0.65 + 0.35 * t));
+}
+float contactDiscAO(vec3 p, vec3 center, vec3 axis, float radius, float range, float strength) {
+  vec3 ax = normalize(axis);
+  vec3 rel = p - center;
+  float h = dot(rel, ax);
+  float radial = length(rel - ax * h);
+  vec2 q = vec2(max(radial - max(radius, 0.0), 0.0), abs(h));
+  float d = length(q);
+  float t = smoothstep(0.0, max(range, 1e-4), d);
+  return mix(1.0 - clamp(strength, 0.0, 1.0), 1.0, t * (0.65 + 0.35 * t));
+}
 `;
 
 export const FULLSCREEN_VERT = `precision highp float;
@@ -732,6 +755,55 @@ void surfBrushedMetal(vec2 p, vec3 baseTint, vec2 stretch, vec3 N, out vec3 albe
   metal = 0.92;
   vec2 g = vec2(dFdx(streak), dFdy(streak)) * (6.2 * aa);
   outN = _mtBump(N, clamp(g, vec2(-0.18), vec2(0.18)), 0.085);
+}
+vec3 _mtTriWeights(vec3 pN) {
+  vec3 w = pow(abs(normalize(pN + vec3(1e-6))) + 1e-4, vec3(4.0));
+  return w / max(w.x + w.y + w.z, 1e-5);
+}
+void surfPaperTri(vec3 p, vec3 pN, vec3 baseTint, vec3 N, out vec3 albedo, out float rough, out vec3 outN) {
+  vec3 w = _mtTriWeights(pN);
+  vec3 ax, ay, az, nx, ny, nz;
+  float rx, ry, rz;
+  surfPaper(p.yz, baseTint, N, ax, rx, nx);
+  surfPaper(p.xz, baseTint, N, ay, ry, ny);
+  surfPaper(p.xy, baseTint, N, az, rz, nz);
+  albedo = ax * w.x + ay * w.y + az * w.z;
+  rough = rx * w.x + ry * w.y + rz * w.z;
+  outN = normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+void surfWoodTri(vec3 p, vec3 pN, vec3 lightTint, vec3 darkTint, float plankWidth, vec3 N, out vec3 albedo, out float rough, out vec3 outN) {
+  vec3 w = _mtTriWeights(pN);
+  vec3 ax, ay, az, nx, ny, nz;
+  float rx, ry, rz;
+  surfWood(p.yz, lightTint, darkTint, plankWidth, N, ax, rx, nx);
+  surfWood(p.xz, lightTint, darkTint, plankWidth, N, ay, ry, ny);
+  surfWood(p.xy, lightTint, darkTint, plankWidth, N, az, rz, nz);
+  albedo = ax * w.x + ay * w.y + az * w.z;
+  rough = rx * w.x + ry * w.y + rz * w.z;
+  outN = normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+void surfStoneTri(vec3 p, vec3 pN, vec3 baseTint, vec2 tileSize, vec3 N, out vec3 albedo, out float rough, out vec3 outN) {
+  vec3 w = _mtTriWeights(pN);
+  vec3 ax, ay, az, nx, ny, nz;
+  float rx, ry, rz;
+  surfStone(p.yz, baseTint, tileSize, N, ax, rx, nx);
+  surfStone(p.xz, baseTint, tileSize, N, ay, ry, ny);
+  surfStone(p.xy, baseTint, tileSize, N, az, rz, nz);
+  albedo = ax * w.x + ay * w.y + az * w.z;
+  rough = rx * w.x + ry * w.y + rz * w.z;
+  outN = normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+void surfBrushedMetalTri(vec3 p, vec3 pN, vec3 baseTint, vec2 stretch, vec3 N, out vec3 albedo, out float rough, out float metal, out vec3 outN) {
+  vec3 w = _mtTriWeights(pN);
+  vec3 ax, ay, az, nx, ny, nz;
+  float rx, ry, rz, mx, my, mz;
+  surfBrushedMetal(p.yz, baseTint, stretch, N, ax, rx, mx, nx);
+  surfBrushedMetal(p.xz, baseTint, stretch, N, ay, ry, my, ny);
+  surfBrushedMetal(p.xy, baseTint, stretch, N, az, rz, mz, nz);
+  albedo = ax * w.x + ay * w.y + az * w.z;
+  rough = rx * w.x + ry * w.y + rz * w.z;
+  metal = mx * w.x + my * w.y + mz * w.z;
+  outN = normalize(nx * w.x + ny * w.y + nz * w.z);
 }
 vec3 surfFilmTint(vec3 col, vec3 shadowTint, vec3 highlightTint) {
   float lum = dot(max(col, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));

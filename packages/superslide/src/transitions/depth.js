@@ -23,7 +23,7 @@ function getFallbackDepthTex() {
 
 const DEPTH_TRANSITION_HEADER = `
 uniform sampler2D tA, tB, tDepthA, tDepthB;
-uniform float p, uAsp, uHasDepthA, uHasDepthB;
+uniform float p, uAsp, uHasDepthA, uHasDepthB, uProbeFlatDepth;
 uniform float uNearA, uFarA, uNearB, uFarB;
 uniform vec4 uCarryA, uCarryB;
 
@@ -32,14 +32,17 @@ float _dtLin(float raw, float n, float f) {
   return (2.0 * n * f) / max(1e-4, f + n - zNdc * (f - n));
 }
 float depthLinA(vec2 uv) {
+  if (uProbeFlatDepth > 0.5) return sqrt(max(uNearA, 1e-3) * max(uFarA, uNearA + 0.1));
   if (uHasDepthA < 0.5) return uFarA;
   return _dtLin(texture(tDepthA, clamp(uv, 0.0, 1.0)).r, uNearA, uFarA);
 }
 float depthLinB(vec2 uv) {
+  if (uProbeFlatDepth > 0.5) return sqrt(max(uNearB, 1e-3) * max(uFarB, uNearB + 0.1));
   if (uHasDepthB < 0.5) return uFarB;
   return _dtLin(texture(tDepthB, clamp(uv, 0.0, 1.0)).r, uNearB, uFarB);
 }
 float depthNormA(vec2 uv) {
+  if (uProbeFlatDepth > 0.5) return 0.5;
   if (uHasDepthA < 0.5) return 1.0;
   float z = depthLinA(uv);
   return clamp((log(max(z, uNearA)) - log(max(uNearA, 1e-3))) / max(1e-3, log(max(uFarA, uNearA + 0.1)) - log(max(uNearA, 1e-3))), 0.0, 1.0);
@@ -48,6 +51,7 @@ float dtIgn(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 float depthNormB(vec2 uv) {
+  if (uProbeFlatDepth > 0.5) return 0.5;
   if (uHasDepthB < 0.5) return 1.0;
   float z = depthLinB(uv);
   return clamp((log(max(z, uNearB)) - log(max(uNearB, 1e-3))) / max(1e-3, log(max(uFarB, uNearB + 0.1)) - log(max(uNearB, 1e-3))), 0.0, 1.0);
@@ -113,6 +117,7 @@ export function createDepthTransition({
   const fieldBlock = typeof field === "string" && field.trim() ? `${field}\n${DEPTH_FIELD_COMPOSITORS}\n` : "";
 
   return {
+    kind: "depth",
     dur,
     linked,
     needsDepth: true,
@@ -130,6 +135,7 @@ export function createDepthTransition({
           uAsp: 1,
           uHasDepthA: 0,
           uHasDepthB: 0,
+          uProbeFlatDepth: 0,
           uNearA: 0.1,
           uFarA: 80,
           uNearB: 0.1,
@@ -159,6 +165,7 @@ export function createDepthTransition({
             sa,
             sb,
             time = 0,
+            probeFlatDepth = false,
           } = frame;
           if (p <= 0) return ctx.gfx.copy(A, out);
           if (p >= 1) return ctx.gfx.copy(B, out);
@@ -170,6 +177,7 @@ export function createDepthTransition({
           u.tDepthB.value = depthB || fb;
           u.uHasDepthA.value = depthA ? 1 : 0;
           u.uHasDepthB.value = depthB ? 1 : 0;
+          u.uProbeFlatDepth.value = probeFlatDepth ? 1 : 0;
           u.uNearA.value = nearA;
           u.uFarA.value = farA;
           u.uNearB.value = nearB;
@@ -214,6 +222,7 @@ export function createLiveTransition({
   const seamStart = Math.max(0.9, Math.min(0.999, handoffStart));
 
   return {
+    kind: "live",
     dur,
     linked,
     needsDepth,

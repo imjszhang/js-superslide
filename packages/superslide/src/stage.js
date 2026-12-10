@@ -16,6 +16,7 @@ import * as THREE from "three";
 import { projectRect } from "./primitives.js";
 import { seededRandom } from "./geo.js";
 import { GLSL_ATMOS } from "./glsl.js";
+import { clamp, ease } from "./math.js";
 import { evalDirector, handFloat } from "./motion.js";
 
 const ENV_STYLE_MAP = {
@@ -920,11 +921,17 @@ export function createStage(ctx, opts = {}) {
       };
       const autoVertDecls = buildAutoDecls(extraVert);
       const autoFragDecls = buildAutoDecls(extraFrag);
+      const userAttrSrc = `${attributes}\n${extraVert}`;
+      const userVarySrc = `${varyings}\n${extraVert}\n${extraFrag}`;
+      const injectLocal = !/\bvLocal\b/.test(userVarySrc);
+      const injectLocalNormal = !/\bvLocalNormal\b/.test(userVarySrc);
+      const injectCavity = !/\baCrease\b/.test(userAttrSrc) && !/\bvCavity\b/.test(userVarySrc);
 
       const vert = `precision highp float;
 in vec3 position;
 in vec3 normal;
 in vec2 uv;
+${injectCavity ? "in float aCrease;" : ""}
 ${instanced ? "in mat4 instanceMatrix;" : ""}
 ${attributes}
 uniform mat4 modelMatrix;
@@ -939,6 +946,9 @@ out vec3 vWorld;
 out vec3 vNormal;
 out vec2 vUv;
 out vec4 vShadowCoord;
+${injectLocal ? "out vec3 vLocal;" : ""}
+${injectLocalNormal ? "out vec3 vLocalNormal;" : ""}
+${injectCavity ? "out float vCavity;" : ""}
 ${extraVert}
 void main() {
   vec3 pos = position;
@@ -951,6 +961,9 @@ void main() {
   vNormal = normalize(transpose(inverse(mat3(worldMat))) * nrm);
   vUv = tuv;
   vShadowCoord = uShadowMatrix * vec4(wp.xyz + vNormal * 0.03, 1.0);
+  ${injectLocal ? "vLocal = pos;" : ""}
+  ${injectLocalNormal ? "vLocalNormal = length(nrm) > 1e-6 ? normalize(nrm) : vec3(0.0, 1.0, 0.0);" : ""}
+  ${injectCavity ? "vCavity = 1.0 - clamp(aCrease, 0.0, 1.0);" : ""}
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
@@ -960,6 +973,9 @@ in vec3 vWorld;
 in vec3 vNormal;
 in vec2 vUv;
 in vec4 vShadowCoord;
+${injectLocal ? "in vec3 vLocal;" : ""}
+${injectLocalNormal ? "in vec3 vLocalNormal;" : ""}
+${injectCavity ? "in float vCavity;" : ""}
 ${varyings ? varyings.replace(/\bout\b/g, "in") : ""}
 uniform mat4 viewMatrix;
 uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uRimCol, uBounceCol;
@@ -982,7 +998,7 @@ void main() {
   s.metallic = 0.0;
   s.normal = normalize(vNormal);
   s.emissive = vec3(0.0);
-  s.ao = 1.0;
+  s.ao = ${injectCavity ? "vCavity" : "1.0"};
   s.sss = 0.0;
   s.sssCol = vec3(1.0);
   s.thickness = 1.0;
@@ -1135,6 +1151,220 @@ void main() {
         return [tmpVec.x, tmpVec.y];
       });
       return { c, a: 1, shade };
+    },
+
+    /**
+     * Compute a camera pose `{ pos, target, fov, dist, halfW, halfH, corners }` facing a 3D planar
+     * rectangle (on an `Object3D` or in world space). `mode: "cover"` (default) fills the entire
+     * viewport flush with zero border gap; `mode: "contain"` frames the entire rectangle inside view.
+     */
+    fitCameraToRect(
+      target = null,
+      {
+        rect = null,
+        center = null,
+        normal = [0, 0, 1],
+        up = [0, 1, 0],
+        fov: reqFov = null,
+        aspect: reqAspect = null,
+        pad = 1.0,
+        mode = "cover",
+      } = {}
+    ) {
+      const asp = Math.max(0.1, reqAspect || ctx.gfx.aspect || 16 / 9);
+      const useFov = Math.max(1, reqFov ?? cam.fov ?? 36);
+      const toV3 = (v, fb) =>
+        v?.isVector3 ? v.clone() : Array.isArray(v) ? new THREE.Vector3(v[0] ?? fb[0], v[1] ?? fb[1], v[2] ?? fb[2]) : new THREE.Vector3(...fb);
+
+      let localW;
+      let localH;
+      let localCenter = center ? toV3(center, [0, 0, 0]) : new THREE.Vector3(0, 0, 0);
+      if (Array.isArray(rect)) {
+        localW = Math.max(1e-4, Number(rect[0]) || 2);
+        localH = Math.max(1e-4, Number(rect[1]) || 2 / asp);
+      } else if (rect && typeof rect === "object") {
+        localW = Math.max(1e-4, Number(rect.w) || 2);
+        localH = Math.max(1e-4, Number(rect.h) || 2 / asp);
+      } else if (target?.geometry) {
+        if (!target.geometry.boundingBox) target.geometry.computeBoundingBox();
+        const bb = target.geometry.boundingBox;
+        const sz = new THREE.Vector3();
+        bb.getSize(sz);
+        if (!center) bb.getCenter(localCenter);
+        localW = Math.max(1e-4, sz.x || 2);
+        localH = Math.max(1e-4, sz.y || sz.z || 2 / asp);
+      } else {
+        localW = 2;
+        localH = 2 / asp;
+      }
+
+      const lN = toV3(normal, [0, 0, 1]).normalize();
+      let lUpRef = toV3(up, [0, 1, 0]).normalize();
+      if (Math.abs(lN.dot(lUpRef)) > 0.995) {
+        lUpRef.set(0, 0, lN.y >= 0 ? -1 : 1);
+      }
+      const lR = new THREE.Vector3().crossVectors(lUpRef, lN).normalize();
+      const lU = new THREE.Vector3().crossVectors(lN, lR).normalize();
+
+      const wCenter = localCenter.clone();
+      let wR = lR.clone();
+      let wU = lU.clone();
+      let wN = lN.clone();
+      let halfW = localW * 0.5;
+      let halfH = localH * 0.5;
+      if (target?.isObject3D) {
+        target.updateWorldMatrix(true, false);
+        const m = target.matrixWorld;
+        wCenter.applyMatrix4(m);
+        const pR = localCenter.clone().addScaledVector(lR, halfW).applyMatrix4(m).sub(wCenter);
+        const pU = localCenter.clone().addScaledVector(lU, halfH).applyMatrix4(m).sub(wCenter);
+        halfW = Math.max(1e-4, pR.length());
+        halfH = Math.max(1e-4, pU.length());
+        wR = pR.normalize();
+        wU = pU.normalize();
+        wN = new THREE.Vector3().crossVectors(wR, wU).normalize();
+      }
+
+      const tanHalf = Math.tan((useFov * Math.PI) / 360);
+      const distV = halfH / Math.max(1e-5, tanHalf);
+      const distH = halfW / Math.max(1e-5, tanHalf * asp);
+      const dist = (mode === "contain" ? Math.max(distV, distH) : Math.min(distV, distH)) * Math.max(0.05, pad);
+      const wPos = wCenter.clone().addScaledVector(wN, dist);
+
+      const corners = [
+        localCenter.clone().addScaledVector(lR, -localW * 0.5).addScaledVector(lU, localH * 0.5),
+        localCenter.clone().addScaledVector(lR, localW * 0.5).addScaledVector(lU, localH * 0.5),
+        localCenter.clone().addScaledVector(lR, localW * 0.5).addScaledVector(lU, -localH * 0.5),
+        localCenter.clone().addScaledVector(lR, -localW * 0.5).addScaledVector(lU, -localH * 0.5),
+      ];
+
+      return {
+        pos: [wPos.x, wPos.y, wPos.z],
+        target: [wCenter.x, wCenter.y, wCenter.z],
+        fov: useFov,
+        dist,
+        halfW,
+        halfH,
+        corners,
+      };
+    },
+
+    /**
+     * Build a ready-to-wire `portal.in(s)` or `portal.out(s)` callback bound to a 3D mesh/plane.
+     * Supports both rectangular quads (`shape: "rect"`) and circular apertures (`shape: "circle"`),
+     * stays flush against `[-1, 1]^2` at the seam endpoint, and guards against behind-camera flips.
+     */
+    bindPortal(
+      target,
+      {
+        side = "in",
+        rect = null,
+        corners = null,
+        center = null,
+        normal = [0, 0, 1],
+        up = [0, 1, 0],
+        window: win = null,
+        fade = null,
+        ease: easeFn = ease.io3,
+        shape = "rect",
+        circle = null,
+        circleCenter = [0.5, 0.5],
+        rimColor = null,
+        rimStrength = 0,
+        shade = 1,
+      } = {}
+    ) {
+      const FULL = [
+        [-1, 1],
+        [1, 1],
+        [1, -1],
+        [-1, -1],
+      ];
+      const isIn = side !== "out";
+      const [w0, w1] = Array.isArray(win) ? win : isIn ? [0, 0.35] : [0.35, 1];
+      const [f0, f1] = Array.isArray(fade) ? fade : isIn ? [0.45, 0.85] : [0.04, 0.38];
+      const invR = (x, a, b) => clamp((x - a) / Math.max(1e-5, b - a), 0, 1);
+      const sm = (x) => x * x * (3 - 2 * x);
+      const vWorldPt = new THREE.Vector3();
+      const vViewPt = new THREE.Vector3();
+      const toCornerVecs = () => {
+        if (Array.isArray(corners) && corners.length === 4) {
+          return corners.map((pt) => (pt?.isVector3 ? pt.clone() : new THREE.Vector3(pt[0], pt[1], pt[2] ?? 0)));
+        }
+        return this.fitCameraToRect(target, { rect, center, normal, up }).corners;
+      };
+      const evalShade = (t) => {
+        if (Array.isArray(shade) && shade.length === 2 && typeof shade[0] === "number" && typeof shade[1] === "number") {
+          return shade[0] + (shade[1] - shade[0]) * t;
+        }
+        return shade;
+      };
+      const evalCircle = (raw, k) => {
+        if (typeof circle === "function") return clamp(circle(raw, k), 0, 1);
+        if (typeof circle === "number") return clamp(circle, 0, 1);
+        if (shape === "circle") return clamp(isIn ? k : 1 - k, 0, 1);
+        return 0;
+      };
+
+      return (s) => {
+        const raw = clamp(isIn ? (s?.enter ?? 1) : (s?.exit ?? 0), 0, 1);
+        if ((isIn && raw <= 0) || (!isIn && raw >= 1)) {
+          return {
+            c: FULL.map((p) => p.slice()),
+            a: 1,
+            shade: evalShade(0),
+            circle: 0,
+            circleCenter,
+            rimColor,
+            rimStrength,
+          };
+        }
+        const k = clamp((typeof easeFn === "function" ? easeFn : ease.io3)(invR(raw, w0, w1)), 0, 1);
+        const alpha = isIn ? 1 - sm(invR(raw, f0, f1)) : sm(invR(raw, f0, f1));
+
+        cam.aspect = ctx.gfx.aspect || 16 / 9;
+        cam.updateProjectionMatrix();
+        cam.updateWorldMatrix(true, false);
+        if (target?.isObject3D) target.updateWorldMatrix(true, false);
+
+        const localPts = toCornerVecs();
+        const projected = [];
+        let behindCamera = false;
+        const nearGuard = Math.max(1e-3, (cam.near || 0.1) * 0.5);
+        for (let i = 0; i < 4; i++) {
+          vWorldPt.copy(localPts[i]);
+          if (target?.isObject3D) vWorldPt.applyMatrix4(target.matrixWorld);
+          vViewPt.copy(vWorldPt).applyMatrix4(cam.matrixWorldInverse);
+          if (-vViewPt.z <= nearGuard) {
+            behindCamera = true;
+            break;
+          }
+          vWorldPt.project(cam);
+          if (!Number.isFinite(vWorldPt.x) || !Number.isFinite(vWorldPt.y) || vWorldPt.z > 1.0001) {
+            behindCamera = true;
+            break;
+          }
+          projected.push([vWorldPt.x, vWorldPt.y]);
+        }
+
+        const c = behindCamera
+          ? FULL.map((p) => p.slice())
+          : FULL.map((fp, i) => {
+              const fromPt = isIn ? fp : projected[i];
+              const toPt = isIn ? projected[i] : fp;
+              return [fromPt[0] + (toPt[0] - fromPt[0]) * k, fromPt[1] + (toPt[1] - fromPt[1]) * k];
+            });
+
+        return {
+          c,
+          a: alpha,
+          shade: evalShade(isIn ? k : 1 - k),
+          circle: behindCamera ? 0 : evalCircle(raw, k),
+          circleCenter,
+          rimColor,
+          rimStrength,
+        };
+      };
     },
 
     cameraBasis(camera = cam, targetUniforms = null) {
@@ -1983,7 +2213,7 @@ void main() {
      * Declarative beat-aware cinema camera rig with Catmull-Rom spline arcs, logarithmic scale pulls,
      * FOV & roll choreography, handheld inertia, and automatic DoF forwarding into \`stage.render()\`.
      */
-    director(shots = [], { beats = null, spline = true, hand = null } = {}) {
+    director(shots = [], { beats = null, spline = true, hand = null, enter = null, exit = null } = {}) {
       let lastState = null;
       return {
         get state() {
@@ -1993,7 +2223,7 @@ void main() {
           s,
           { shake = null, offsetPos = null, offsetTarget = null, focusOverride = null, apertureOverride = null } = {}
         ) {
-          const st = evalDirector(s, shots, { beats, spline });
+          const st = evalDirector(s, shots, { beats, spline, enter, exit });
           const hf = hand ? handFloat(s?.t || 0, hand) : { x: 0, y: 0, rot: 0 };
           const px = st.pos[0] + hf.x + (shake?.x || 0) + (offsetPos?.[0] || 0);
           const py = st.pos[1] + hf.y + (shake?.y || 0) + (offsetPos?.[1] || 0);

@@ -20,6 +20,7 @@ const FULL_QUAD = [
 ];
 
 export const portalIn = {
+  kind: "portal",
   dur: 3.2,
   create(ctx) {
     const comp = createPortalCompositor(ctx);
@@ -54,6 +55,7 @@ export const portalIn = {
 };
 
 export const portalOut = {
+  kind: "portal",
   dur: 2.8,
   create(ctx) {
     const comp = createPortalCompositor(ctx);
