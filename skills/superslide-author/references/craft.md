@@ -1,4 +1,4 @@
-# SuperSlide Cinema v2.5 Craft Standards & Anchored Rubric
+# SuperSlide Cinema v3.3 Craft Standards & Anchored Rubric
 
 These standards replace one-size-fits-all 3D diorama checklists with **medium-aware art direction**, **unified physical rendering**, and **anchored side-by-side visual evaluation**.
 
@@ -19,7 +19,7 @@ Declare `medium` directly on each scene definition (`export const myScene = { id
 
 ---
 
-## 2. Cinema v2.5 Unified Rendering Cookbooks
+## 2. Cinema v3.3 Unified Rendering Cookbooks
 
 ### A. Unified Shadow + SSAO + High-Density Instanced World (Zero Boilerplate)
 ```js
@@ -156,7 +156,9 @@ export const depthThreshold = createDepthTransition({
 | `MEDIUM_MONOTONY` | 3+ consecutive scenes locked in identical `(medium, polarity, quietRatio)` bucket | Re-sequence polarity, breathing room, or visual medium |
 | `FLAT_LIGHTING` | Low-contrast overcast frame (`lumaStd < 0.135` or `p05..p95 < 0.42`; exempts crisp `medium: "graphic"` with `dynamicRange ≥ 0.55`) | Increase raking key/shadow split & tone curve |
 | `PALETTE_MONOTONY` | 3+ consecutive chromatic scenes within `40°` hue and `0.25` luma | Shift light temperature / spectral polarity |
-| `FLAT_GHOST_TRANSITION` | At `p = 0.50`, `> 36%` of changed pixels sit on a flat linear crossfade band between A and B | Switch to `createLiveTransition`, crisp `createDepthTransition`, or hard-occluded 3D carrier |
+| `FLAT_GHOST_TRANSITION` | At `p = 0.50`, `> 36%` of changed pixels (`> 58%` for `createLiveTransition`) sit on a flat linear crossfade band between A and B | Switch to `createLiveTransition`, `createSurfaceTransition`, crisp `createDepthTransition`, or hard-occluded 3D carrier |
+| `SHALLOW_DEPTH_WIPE` | `createDepthTransition` barely reacts to scene depth at `p = 0.50` (`depthEffectDiff < 0.025`, skipped when neither side publishes depth) | Make linear depth genuinely partition foreground/background silhouettes, or switch to `createSurfaceTransition` / `createLiveTransition` / `portal-in` / `portal-out` |
+| `DECLARED_PORTAL_UNWIRED` | Scene declares `narrative.continuity: "portal"` without a valid 3D `portal` quad, `createLiveTransition`, `carry()` anchor, or meaningful depth separation | Wire a real spatial crossing or update `narrative.continuity` to `object`, `axis`, or `rhyme` |
 | `SEAM_POP_IN / OUT` | Discontinuity `> 0.14` at transition entry (`0.02`) or exit (`0.98`) | Hard FAIL in `--strict` mode; align exit/enter states |
 | `PROSE_OVERLOAD / FLAT_TYPE_SCALE / PPT_SPLIT_MONOTONY` | Slide prose (`> 65` non-space chars excluding short `≤ 10`-char numeric/unit axis ticks, or `≥ 4` lines), weak headline hierarchy (`< 2.2×`), repeated left-column split | Trim copy to `notes[]` and sharpen type hierarchy |
 | `Rhythm [WARN]` (`beatCV < 0.25`) | Uniform beat pacing across a scene's `dur + hold` intervals (default `hold = 2s`) | Vary tension/reveal/release durations so `beatCV ≥ 0.25` |

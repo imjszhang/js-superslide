@@ -469,3 +469,95 @@ test("Cinema v3.3: transition kind metadata and oracle positive/negative boundar
   assert.equal(cleanReport.warnCount, 0, `Unexpected warnings: ${JSON.stringify(cleanReport.issues)}`);
   assert.equal(cleanReport.avgScore, 100);
 });
+
+function makeMixedGhostRgb(aColor, bColor, offLineColor, ghostCount, w = 20, h = 20) {
+  const totalCount = w * h;
+  const rgb = new Array(totalCount * 3);
+  const mid = [
+    Math.round((aColor[0] + bColor[0]) * 0.5),
+    Math.round((aColor[1] + bColor[1]) * 0.5),
+    Math.round((aColor[2] + bColor[2]) * 0.5),
+  ];
+  let lumaSum = 0;
+  for (let i = 0; i < totalCount; i++) {
+    const c = i < ghostCount ? mid : offLineColor;
+    rgb[i * 3] = c[0];
+    rgb[i * 3 + 1] = c[1];
+    rgb[i * 3 + 2] = c[2];
+    lumaSum += (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+  }
+  return { w, h, rgb, lumaMean: lumaSum / totalCount };
+}
+
+test("Cinema v3.3: computeCreaseAO warns on degree-valued angles (> PI) without NaN and stays silent for radians", () => {
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    const geoRad = makeLBracketGeometry({ indexed: true });
+    computeCreaseAO(geoRad, { minAngle: 0.08, maxAngle: 2.04 });
+    assert.equal(warnings.length, 0);
+    geoRad.dispose();
+
+    const geoDeg = makeLBracketGeometry({ indexed: true });
+    computeCreaseAO(geoDeg, { minAngle: 26, maxAngle: 112 });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /radians/i);
+    const attr = geoDeg.getAttribute("aCrease");
+    for (let i = 0; i < attr.count; i++) {
+      assert.ok(Number.isFinite(attr.getX(i)));
+    }
+    geoDeg.dispose();
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test("Cinema v3.3: FLAT_GHOST_TRANSITION uses relaxed 0.58 threshold for live transitions while keeping 0.36 for others", () => {
+  const aCol = [20, 20, 20];
+  const bCol = [220, 220, 220];
+  const offLine = [20, 220, 60];
+  const aEnd = { w: 20, h: 20, ...makeSolidRgb(...aCol, 400) };
+  const bStart = { w: 20, h: 20, ...makeSolidRgb(...bCol, 400) };
+  const p25 = { w: 20, h: 20, ...makeSolidRgb(20, 180, 100, 400) };
+  const p75 = { w: 20, h: 20, ...makeSolidRgb(120, 220, 140, 400) };
+  const p50At39 = makeMixedGhostRgb(aCol, bCol, offLine, 156, 20, 20);
+  const p50At75 = makeMixedGhostRgb(aCol, bCol, offLine, 300, 20, 20);
+
+  const report = analyzeBoundaryContinuity([
+    {
+      from: "a",
+      to: "b",
+      transition: "live-bore",
+      transitionKind: "live",
+      dur: 1.5,
+      linked: true,
+      samples: { aEnd, p02: aEnd, p25, p50: p50At39, p75, p98: bStart, bStart },
+    },
+    {
+      from: "b",
+      to: "c",
+      transition: "fake-live-fade",
+      transitionKind: "live",
+      dur: 1.5,
+      linked: true,
+      samples: { aEnd, p02: aEnd, p25, p50: p50At75, p75, p98: bStart, bStart },
+    },
+    {
+      from: "c",
+      to: "d",
+      transition: "shader-cross",
+      transitionKind: "shader",
+      dur: 1.5,
+      linked: true,
+      samples: { aEnd, p02: aEnd, p25, p50: p50At39, p75, p98: bStart, bStart },
+    },
+  ]);
+
+  assert.equal(report.boundaries[0].ghostRatio, 0.39);
+  assert.equal(report.boundaries[0].issues.some((i) => i.code === "FLAT_GHOST_TRANSITION"), false);
+  assert.equal(report.boundaries[1].ghostRatio, 0.75);
+  assert.equal(report.boundaries[1].issues.some((i) => i.code === "FLAT_GHOST_TRANSITION"), true);
+  assert.equal(report.boundaries[2].ghostRatio, 0.39);
+  assert.equal(report.boundaries[2].issues.some((i) => i.code === "FLAT_GHOST_TRANSITION"), true);
+});

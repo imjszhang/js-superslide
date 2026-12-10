@@ -673,16 +673,6 @@ export function analyzeBoundaryContinuity(boundaries = []) {
       );
     }
 
-    const ghost = computeGhostBlendRatio(s.aEnd, s.p50, s.bStart);
-    if (ghost && ghost.ghostRatio > 0.36) {
-      addIssue(
-        "WARN",
-        "FLAT_GHOST_TRANSITION",
-        `Transition "${b.transition}" shows heavy double-exposure ghost blending at p=0.50 (${Math.round(ghost.ghostRatio * 100)}% of changed pixels lie on flat linear A->B mix) — use depth-peel, occlusion, or live 3D handoff.`,
-        18
-      );
-    }
-
     const transitionKind =
       b.transitionKind ||
       (b.transition === "fade"
@@ -690,6 +680,16 @@ export function analyzeBoundaryContinuity(boundaries = []) {
         : b.transition === "portal-in" || b.transition === "portal-out"
           ? "portal"
           : "shader");
+    const ghost = computeGhostBlendRatio(s.aEnd, s.p50, s.bStart);
+    const ghostMax = transitionKind === "live" ? 0.58 : 0.36;
+    if (ghost && ghost.ghostRatio > ghostMax) {
+      addIssue(
+        "WARN",
+        "FLAT_GHOST_TRANSITION",
+        `Transition "${b.transition}" shows heavy double-exposure ghost blending at p=0.50 (${Math.round(ghost.ghostRatio * 100)}% > ${Math.round(ghostMax * 100)}% of changed pixels lie on flat linear A->B mix) — use depth-peel, occlusion, or live 3D handoff.`,
+        18
+      );
+    }
     const declaredContinuity = b.declaredContinuity || null;
     const depthEffectDiff =
       s.p50?.rgb && s.p50Flat?.rgb

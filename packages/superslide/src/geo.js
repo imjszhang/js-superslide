@@ -323,6 +323,11 @@ export function computeCreaseAO(
 ) {
   const posAttr = geo?.getAttribute?.("position");
   if (!posAttr || posAttr.count === 0) return geo;
+  if (minAngle > Math.PI || maxAngle > Math.PI) {
+    console.warn(
+      `[superslide] computeCreaseAO(): minAngle/maxAngle use radians (0..π), received minAngle=${minAngle}, maxAngle=${maxAngle}. Convert degrees via deg * Math.PI / 180.`
+    );
+  }
 
   const vCount = posAttr.count;
   const invEps = 1 / Math.max(1e-7, weldEps);

@@ -316,7 +316,30 @@ test("renderPlanTemplate and scaffoldNewDeck generate decoupled Layer 1A / 1B St
       canvasTextureCount: info.canvasTextureCount,
     });
     assert.match(md, /\*\*Planning Doc\*\*: `plan\.md` \(found\)/);
+    assert.match(md, /VETO-UNGROUNDED.*`plan\.md` \(Layer 1A, or legacy `brief\.md`\)/);
+    assert.doesNotMatch(md, /Matches `brief\.md`/);
+
+    assert.match(plan, /Stage 1 Gate \(Vet → Sign-Off\):.*Blind Narrative Critic.*confirm \*\*Layer 1A\*\*/);
+    assert.match(plan, /One core focal device or transformation only/);
+    assert.match(plan, /smoke placeholder/i);
+    assert.match(plan, /Valid Roles:.*complication.*tradeoff/);
+
+    const coverSrc = fs.readFileSync(path.join(deckDir, "scenes", "cover.js"), "utf8");
+    assert.doesNotMatch(coverSrc, /01 · CINEMA STAGE|<= 22-40|Opening Layer 1 scene|FocusMarker/);
+    assert.match(coverSrc, /DRAFT PLACEHOLDER/);
+    assert.match(coverSrc, /<= 25 CJK chars \/ <= 15 words/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("analyzeDeckNarrative counts tradeoff role inside pivots alongside tension/complication/pivot", () => {
+  const scenes = [
+    { id: "s1", narrative: { role: "setup", polarity: "dark" }, beats: [{ dur: 1.2, hold: 1.5 }], notes: ["n1"] },
+    { id: "s2", narrative: { role: "mechanism", polarity: "dark", connector: "THEREFORE" }, beats: [{ dur: 2.0, hold: 2.0 }], notes: ["n2"] },
+    { id: "s3", narrative: { role: "tradeoff", polarity: "mid", connector: "BUT" }, beats: [{ dur: 1.8, hold: 2.2 }], notes: ["n3"] },
+    { id: "s4", narrative: { role: "callback", polarity: "light", connector: "SO" }, beats: [{ dur: 1.5, hold: 2.5 }], notes: ["n4"] },
+  ];
+  const res = analyzeDeckNarrative(scenes);
+  assert.deepEqual(res.pivots, [{ id: "s3", role: "tradeoff" }]);
 });

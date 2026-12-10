@@ -12,7 +12,7 @@ Before writing any scene code, produce **`decks/<name>/plan.md`** (combining sub
 2. **Delivery Mode (`standalone` vs. `keynote`), Audience & Outcome**:
    - **`standalone`**: viewers open the HTML/video directly with no live presenter. Anchor the real subject/domain early (e.g., via a quiet identity stamp, date/context line, or concrete domain anomaly) without turning Beat 0 into an upfront ad billboard before the viewer feels the tension. The full bare screen-copy chain MUST remain self-explanatory in 30 seconds without opening hidden `notes[]`.
    - **`keynote`**: a live speaker paces and voices the deck. Screen copy can stay tighter, faster, and punchier while `notes[]` hold spoken commentary, nuance, caveats, and pacing cues.
-3. **Real Sources & Fact Boundary (Do-Not-Invent List)**: list sources actually inspected and facts verified, plus facts explicitly omitted or forbidden to fabricate (benchmarks, user counts, root causes, timestamps, pricing, dates, citations).
+3. **Real Sources & Fact Boundary (Do-Not-Invent List)**: list sources actually inspected and facts verified, plus facts explicitly omitted or forbidden to fabricate (benchmarks, user counts, root causes, timestamps, pricing, dates, citations). When a deck relies on a synthetic, fictional, or illustrative teaching scenario (or synthetic datasets/phantoms), label it explicitly as `synthetic` and forbid inventing real-world brands, vendor specs, comparative benchmarks, or patient/customer data.
 
 > **`plan.md` is a truth guardrail and structural compass — NOT a spec sheet to dump onto screen, and NOT a frozen shader/geometry work order.** Keep on-screen text sparse and scannable; let factual precision, candid boundaries, and real tradeoffs build authority (`VETO-BROCHURE`).
 
@@ -33,7 +33,7 @@ Never force every deck into one archetype (e.g., always opening on a slow silent
 Cross-scene coherence does **not** require carrying the same physical object from first frame to last. Declare whichever neutral link native to the story joins `Scene N → Scene N+1` (you may mix primitives within one deck):
 1. **`object`** — a single tangible artifact transforms in form, quantity, or state across scenes.
 2. **`axis`** — a shared timeline, UTC clock, depth meter, probability bar, or coordinate axis persists steadily while the surrounding world swaps.
-3. **`portal`** — the camera passes through an aperture, lens, cut, bracket, or viewport from one layer or scale directly into the next.
+3. **`portal`** — the camera genuinely passes through an aperture, lens, window, cut, or viewport from one layer or scale directly into the next *(reserve `portal` for true spatial openings — do not use it as a generic label for ordinary cuts or wipes)*.
 4. **`rhyme`** — distinct subjects connect via a matching kinetic vector, directional sweep, light-polarity inversion, or compositional mirror.
 
 ### C. Proof Grammars (`proof`) — *deductive logic only (zero shaders/APIs in Stage 1)*
@@ -102,10 +102,10 @@ export const s02Scene = {
   medium: "architectural",
   enterWith: "axis-cut",
   narrative: {
-    role: "complication",       // setup | tension | mechanism | evidence | pivot | tradeoff | choice | callback
+    role: "complication",       // setup | tension | complication | mechanism | evidence | pivot | tradeoff | choice | callback
     polarity: "dark",           // light | mid | dark (tracks tonal contrast across scenes)
     connector: "BUT",           // directional link from the previous scene (omit on Scene 1)
-    continuity: "axis",         // object | axis | portal | rhyme (continuity primitive from previous scene)
+    continuity: "axis",         // object | axis | portal | rhyme (use portal only for true aperture/viewport crossings)
     proof: "juxtaposition-cut", // scale-shift | mechanism-test | juxtaposition-cut | interactive-probe | primary-artifact
     handoff: "Shared UTC clock holds top-center as traffic curve snaps into routing graph",
     question: "Why did automated safeguards fail to stop the cascade?",
@@ -124,7 +124,7 @@ export const s02Scene = {
 
 ## 4. Stage 1 Deliverable (`decks/<name>/plan.md`): Two Decoupled Layers
 
-Write **`decks/<name>/plan.md`** *before* creating any scene `.js` file, keeping **locked contract** strictly separated from **fluid visual exploration**:
+Write **`decks/<name>/plan.md`** *before* creating any scene `.js` file, keeping **locked contract** strictly separated from **fluid visual exploration** *(terminology note: **Layer 1A / 1B** here refer solely to the two layers of a Stage 1 `plan.md`, distinct from `docs/ARCHITECTURE.md`'s Layer 1 core runtime vs. Layer 2 recipes)*:
 
 ### Layer 1A · Hard Narrative & Truth Contract *(Locked after Stage 1 sign-off)*
 1. **Brief, Mode & Truth Boundary**: Identity & links · `standalone` or `keynote` · Audience & desired shift/CTA · Chosen **Tension Pattern(s)** · Target runtime band (e.g., `~90s`, `~2–2.5 min`) · Verified Facts & Explicit **Do-Not-Invent List** (plus clear caveat if working from a synthetic scenario).
@@ -139,16 +139,17 @@ Write **`decks/<name>/plan.md`** *before* creating any scene `.js` file, keeping
 Propose **2–3 genuinely distinct visual/world directions** capable of proving the **exact same Layer 1A contract** — keep each direction as a **scannable concept card (~6–10 bullets/lines, NOT a verbose transition script for unchosen worlds)** so the whole `plan.md` stays crisp and fast to review (~1–2 pages total).
 
 Anti-convergence rules across the 2–3 directions:
-- **Vary the material/aesthetic territory — no house cliché repeats**: do **not** put paper/print/folio or Swiss brass metrology in more than one direction (unless the subject is literally printmaking or horology). Draw freely from whichever craft tradition authentically elevates the brief: bold chromatic modernist fields, dark-stage optical projection/caustics, frosted acrylic/borosilicate glass, brutalist monolithic architecture, vector/topographic cartography, organic/fluid matter, anodized industrial hardware, ceramics/stone, monochrome documentary photography, textile/weave structures, or tactile print.
+- **Vary the material/aesthetic territory — no house cliché repeats**: separate the 2–3 directions across distinct physical/visual dimensions — such as **opacity/transmission** (opaque matte vs. translucent/refractive), **origin** (organic/fluid/geological vs. precision-machined/architectural), **surface finish** (raw tactile tooth vs. specular gloss), and **spatial form** (flat graphic/photographic plane vs. continuous volumetric space). Never repeat the same material family across multiple cards, and never place paper/print or brass metrology in more than one direction (unless the subject is literally printmaking or horology).
 - **Vary opening polarity & rhythm shape**: at least one direction should open on **`dark`** or **`mid`**, and avoid defaulting every option to metronomic `light → mid → dark → light` ping-pong (use intentional 2-scene holds like `dark → dark → light` when tension wants to coil before breaking).
 - **Vary primary continuity primitive(s)** across directions (`object` / `axis` / `portal` / `rhyme`).
 
 Each concept card lists **only**:
 1. **World, Material Territory & Opening Polarity**: aesthetic feel, `medium` blend (`graphic` / `tactile` / `architectural` / `world`), and concise polarity arc (e.g., `dark → dark → light → mid`).
 2. **Primary Continuity Primitive(s)** (`object` / `axis` / `portal` / `rhyme`) in **one sentence** describing the deck's overarching seam grammar — *defer cut-by-cut transition prose until Stage 2–3 lookdev once a direction is actually chosen*.
-3. **Compact Per-Scene One-Line Proof Twist**: *metaphor/staging surprise only* — zero engine APIs, shaders, or sub-second timing tables.
+3. **Compact Per-Scene One-Line Proof Twist**: *one core focal device or irreversible transformation per scene* (metaphor/staging surprise only — avoid packing multiple unrelated side-by-side tabletop props into a single scene, and include zero engine APIs, shaders, or sub-second timing tables).
 4. **Optional Signature Interaction** (1 line) + **Main Creative Risk** (1 line).
-- End with a 2-sentence recommendation — picking whichever direction truly fits the brief's energy and audience (not reflexively Direction A) — plus one candidate Stage 2 Hero Scene, and ask the user to pick or hybridize before Stage 2.
+- End with a 2-sentence recommendation — picking whichever direction truly fits the brief's energy and audience (not reflexively Direction A) — plus one candidate Stage 2 Hero Scene. Run the **Stage 1 Blind Narrative Critic** gate *first* to resolve any veto or structural weakness, then present the vetted `plan.md` for user sign-off (pick or hybridize) before Stage 2.
+- **Autonomous / headless runs** *(no live user to pause for)*: select the strongest direction autonomously after vetting, record a brief selection rationale inside `plan.md`, and proceed directly to Stage 2.
 
 > **Explicit Stage 2/3 Lookdev Discovery Right**: Only **Layer 1A** is locked at Stage 1 sign-off. The selected **Layer 1B** direction is a **starting compass, not a binding blueprint**. Once real frames render on GPU in Stage 2 (Hero Slice) and Stage 3 (Remaining Scenes), the author is **explicitly encouraged to upgrade, simplify, or replace** any scene's concrete visual object, staging layout, continuity carrier, transition mechanism, or exact `delay / dur / hold` timings whenever a stronger visual discovery emerges — provided Layer 1A's facts, causal spine, proof logic, and delivery legibility stay intact. Sync a brief revision note back into `plan.md` after verifying.
 
@@ -156,8 +157,8 @@ Each concept card lists **only**:
 
 ## 5. Blind Narrative Critic Rubric (Stage 1 & Stage 4 Gate)
 
-Run a **zero-context, read-only `research` subagent** (zero `.js` files read, no prior authoring rationale pasted in, zero `decks/` or `inbox/` inspection) at:
-- **Stage 1 Gate**: grade `decks/<name>/plan.md` (against `brief.md` if separate) *before* scaling into full-deck production. Require it to answer **4 genre-neutral bare-screen gut-check questions** before scoring:
+Run a **zero-context, read-only `research` subagent** (zero `.js` files read, no prior authoring rationale pasted in, zero `decks/` or `inbox/` inspection; in **autonomous / headless environments** where no independent read-only subagent tool exists, execute the exact same 4 gut-checks, 5 vetoes, and 5 axes explicitly as a separate self-audit note in `plan.md` before building) at:
+- **Stage 1 Gate**: grade `decks/<name>/plan.md` (against legacy `brief.md` if separate) and fix any fail/weakness **before presenting `plan.md` for user sign-off** (and before writing scene code). Require it to answer **4 genre-neutral bare-screen gut-check questions** before scoring:
   1. *After the opening beat(s), what concrete tension, mystery, anomaly, or constraint compels clicking forward — instead of reading a flat title card or ad billboard?*
   2. *If two middle scenes were shuffled with numbers removed, would the causal spine and continuity plan (`object` / `axis` / `portal` / `rhyme`) break immediately?*
   3. *Which moment forces a genuine shift — a complication, counterexample, root cause, tradeoff, or honest sting — rather than flat single-note advocacy?*

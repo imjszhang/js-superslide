@@ -87,7 +87,7 @@ Usage:
 export function renderPlanTemplate(name) {
   return `# ${name} — Stage 1 Plan (\`decks/${name}/plan.md\`)
 
-> **Stage 1 Scope:** Lock facts, causal logic, and bare screen-copy intent in **Layer 1A** while keeping **Layer 1B** as divergent visual hypotheses. Write zero scene or shader code until sign-off and the Blind Narrative Critic gate pass.
+> **Stage 1 Scope:** Lock facts, causal logic, and bare screen-copy intent in **Layer 1A** while keeping **Layer 1B** as divergent visual hypotheses *(Layer 1A / 1B are sections of this plan, distinct from the engine's core runtime vs. recipes layers)*. Keep any scaffolded \`scenes/cover.js\` / \`transitions.js\` strictly as runnable smoke placeholders until Stage 1 passes the Blind Narrative Critic gate and sign-off, then replace them starting in Stage 2.
 
 ---
 
@@ -138,6 +138,7 @@ export function renderPlanTemplate(name) {
 | \`s02-turn\` | \`BUT\` | \`mechanism\` | **Claim:** ... **Opens:** ... | \`mechanism-test\` | **3–4 beats:** \`unfold → turn → hold\` | <!-- Draft copy budget --> | <!-- Non-redundant VO + source/caveat --> |
 | \`s03-close\` | \`SO\` | \`callback\` | **Claim:** ... | \`juxtaposition-cut\` | **2–3 beats:** \`punch → breath → hold\` | <!-- Draft copy budget --> | <!-- Non-redundant VO + source/caveat --> |
 
+<!-- Valid Roles: setup | tension | complication | mechanism | evidence | pivot | tradeoff | choice | callback -->
 <!-- Valid Proof Grammars: scale-shift | mechanism-test | juxtaposition-cut | interactive-probe | primary-artifact -->
 <!-- Valid Pacing Roles: punch | unfold | turn | breath | hold -->
 
@@ -148,12 +149,12 @@ export function renderPlanTemplate(name) {
 > **Lookdev Discovery Right:** Only **Layer 1A** locks at Stage 1 sign-off. The selected Layer 1B direction is a **starting compass, not a binding blueprint** — during Stage 2 (Hero Slice) and Stage 3 (Remaining Scenes), concrete visual objects, staging layouts, continuity carriers, and exact timings may be upgraded or replaced whenever real GPU renders reveal a sharper solution, provided Layer 1A's facts, causal spine, proof logic, and delivery legibility stay intact (sync a brief revision note back to \`plan.md\`).
 
 ### Direction A · *Working Title*
-- **Territory, \`medium\` Blend & Polarity Arc:** <!-- Distinct material/aesthetic territory (avoid repeating clichés across cards); medium blend from graphic / tactile / architectural / world; e.g., dark → dark → light -->
-- **Primary Continuity Primitive (\`axis\` | \`portal\` | \`rhyme\` | \`object\`):** <!-- One sentence describing the overarching cross-scene seam grammar; defer cut-by-cut transition scripts until Stage 2–3 -->
+- **Territory, \`medium\` Blend & Polarity Arc:** <!-- Distinct material/aesthetic quadrant (vary opacity, organic vs. machined, finish, and flat vs. volumetric — never repeat a material family across cards); medium blend from graphic / tactile / architectural / world; e.g., dark → dark → light -->
+- **Primary Continuity Primitive (\`axis\` | \`portal\` | \`rhyme\` | \`object\`):** <!-- One sentence describing the overarching cross-scene seam grammar (reserve portal for true aperture/viewport crossings); defer cut-by-cut transition scripts until Stage 2–3 -->
 - **Per-Scene One-Line Proof Twists:**
-  - \`s01-open\`: <!-- Metaphor/staging surprise only — zero APIs, shaders, or sub-second timings -->
-  - \`s02-turn\`: <!-- ... -->
-  - \`s03-close\`: <!-- ... -->
+  - \`s01-open\`: <!-- One core focal device or transformation only (no side-by-side prop clutter; zero APIs, shaders, or sub-second timings) -->
+  - \`s02-turn\`: <!-- One core focal device or transformation only -->
+  - \`s03-close\`: <!-- One core focal device or transformation only -->
 - **Optional Signature Interaction:** <!-- 1 line (or None) -->
 - **Main Creative Risk:** <!-- 1 line -->
 
@@ -161,9 +162,9 @@ export function renderPlanTemplate(name) {
 - **Territory, \`medium\` Blend & Polarity Arc:** <!-- Distinct territory, different opening polarity (at least one direction opens dark or mid) and non-mechanical polarity shape -->
 - **Primary Continuity Primitive (\`axis\` | \`portal\` | \`rhyme\` | \`object\`):** <!-- Different continuity primitive from Direction A in one sentence -->
 - **Per-Scene One-Line Proof Twists:**
-  - \`s01-open\`: <!-- ... -->
-  - \`s02-turn\`: <!-- ... -->
-  - \`s03-close\`: <!-- ... -->
+  - \`s01-open\`: <!-- One core focal device or transformation only -->
+  - \`s02-turn\`: <!-- One core focal device or transformation only -->
+  - \`s03-close\`: <!-- One core focal device or transformation only -->
 - **Optional Signature Interaction:** <!-- 1 line (or None) -->
 - **Main Creative Risk:** <!-- 1 line -->
 
@@ -175,7 +176,7 @@ export function renderPlanTemplate(name) {
 
 <!-- 2-sentence recommendation naming which direction (or hybrid) best fits the brief's energy and audience, plus the candidate Stage 2 Hero Scene. -->
 
-**Ready for your sign-off:** Confirm **Layer 1A** and choose a direction (or hybrid) from **Layer 1B**, then run the zero-context **Blind Narrative Critic** gate (\`0/5\` vetoes, mean \`≥ 8.2\`, min \`≥ 8.0\`, 4 bare-screen gut-checks) before building the Stage 2 Hero Scene.
+**Stage 1 Gate (Vet → Sign-Off):** First run the zero-context **Blind Narrative Critic** gate (\`0/5\` vetoes, mean \`≥ 8.2\`, min \`≥ 8.0\`, 4 bare-screen gut-checks) and fix any fail; **then** confirm **Layer 1A** and choose a direction (or hybrid) from **Layer 1B** before replacing the placeholder scaffold in Stage 2. *(In autonomous/headless runs, pick the strongest vetted direction here with a brief rationale and note your self-audit if no subagent tool is available.)*
 `;
 }
 
@@ -204,8 +205,8 @@ export function scaffoldNewDeck(name, { decksDir = path.join(REPO_ROOT, "decks")
     `import { createSurfaceTransition } from "superslide";
 
 /**
- * Domain-specific 3D physical transitions for ${name}.
- * Replace or extend this with motion physics derived from your deck's visual medium.
+ * Runnable smoke placeholder transition emitted by \`superslide new\`.
+ * Replace in Stage 2–3 with motion physics derived from your vetted \`plan.md\`.
  */
 export const surfacePeel = createSurfaceTransition({
   dur: 1.5,
@@ -248,7 +249,11 @@ export const CUSTOM_TRANSITIONS = {
 
   fs.writeFileSync(
     path.join(dir, "scenes", "cover.js"),
-    `import { clamp, cue, ease, GLSL_COLOR, GLSL_NOISE } from "superslide";
+    `/**
+ * Runnable smoke placeholder scene emitted by \`superslide new\`.
+ * Complete and vet \`plan.md\` first (Stage 1), then replace this file with your Stage 2 Hero Scene.
+ */
+import { cue, ease, GLSL_COLOR, GLSL_NOISE } from "superslide";
 
 export const cover = {
   id: "cover",
@@ -257,7 +262,7 @@ export const cover = {
   hud: { color: "#94a3b8", font: "monoMed", alpha: 0.8 },
   beats: [{ dur: 2.2, hold: 2.0, page: "01" }],
   notes: [
-    "Opening Layer 1 scene. Keep screen copy to <= 22-40 characters and place full narration here in notes[].",
+    "Starter placeholder scene. Keep beat screen copy to <= 25 CJK chars / <= 15 words and place spoken nuance in notes[].",
   ],
   create(ctx) {
     const bgPass = ctx.gfx.pass(
@@ -279,12 +284,12 @@ export const cover = {
     );
 
     const ov = ctx.overlay();
-    const kicker = ctx.text("01 · CINEMA STAGE", {
+    const kicker = ctx.text("DRAFT PLACEHOLDER", {
       x: 960,
-      y: 330,
+      y: 360,
       size: 24,
       font: "monoMed",
-      color: "#f59e0b",
+      color: "#94a3b8",
       align: "center",
       valign: "middle",
       tracking: 0.14,
@@ -300,13 +305,7 @@ export const cover = {
       leading: 1.1,
       maxWidth: 1400,
     });
-    const marker = new ctx.FocusMarker({
-      style: "corners",
-      color: "#f59e0b",
-      corner: 24,
-      line: 2.4,
-    });
-    ov.add(kicker, headline, marker);
+    ov.add(kicker, headline);
 
     return {
       carry: () => headline,
@@ -326,10 +325,6 @@ export const cover = {
             out.alpha = tin * (1 - eo);
           },
         });
-        marker
-          .around(headline, 30)
-          .appear(cue(s, 0, 0.7, 1.0, ease.out3))
-          .alpha(clamp(p0 * 1.6 - 0.4) * (1 - qOut));
       },
       render(out) {
         bgPass.render(out);
@@ -339,7 +334,6 @@ export const cover = {
         bgPass.dispose();
         kicker.dispose();
         headline.dispose();
-        marker.dispose();
       },
     };
   },

@@ -50,7 +50,7 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
     if (nv) {
       declaredNarrativeScenes++;
       if (nv.callback) callbacks.push({ id: sc.id, text: nv.callback });
-      if (nv.role === "pivot" || nv.role === "complication" || nv.role === "tension") {
+      if (nv.role === "pivot" || nv.role === "complication" || nv.role === "tension" || nv.role === "tradeoff") {
         pivots.push({ id: sc.id, role: nv.role });
       }
     }
@@ -453,7 +453,7 @@ export function renderScriptSheetMarkdown({
 
   lines.push("");
   lines.push("## 3. Narrative Review Gate Checklist");
-  lines.push("- [ ] **Grounding Test (`VETO-UNGROUNDED`)**: Matches `brief.md` entity/audience/CTA; zero fabricated specs, metrics, dates, or quotes.");
+  lines.push("- [ ] **Grounding Test (`VETO-UNGROUNDED`)**: Matches `plan.md` (Layer 1A, or legacy `brief.md`) entity/audience/CTA; zero fabricated specs, metrics, dates, or quotes.");
   lines.push("- [ ] **Shuffle Test (`VETO-SHUFFLABLE`)**: Reordering middle scenes breaks causal logic.");
   lines.push("- [ ] **Brochure Test (`VETO-BROCHURE`)**: Concrete subject, stakes, turning point, and honest sourced/scoped anchors — zero hollow slogan lists.");
   lines.push("- [ ] **Metaphor Proof Test (`VETO-DECOR-METAPHOR`)**: Each visual device proves or scales the claim rather than decorating it.");

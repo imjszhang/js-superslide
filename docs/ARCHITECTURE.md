@@ -1,4 +1,4 @@
-# SuperSlide Engine Architecture (Cinema v2.5)
+# SuperSlide Engine Architecture (Cinema v3.3)
 
 This document explains the layered runtime, CLI verification, and authoring architecture of **`js-superslide`** — an offline, single-file WebGL2 presentation engine designed around custom GLSL shaders, procedural geometry, and AI-assisted production.
 
@@ -10,17 +10,17 @@ This document explains the layered runtime, CLI verification, and authoring arch
 flowchart TD
     L3["Layer 3: CLI & Self-Check Loop<br/>dev / script / subset-fonts / verify (--previz | --strict, scene-*-evo.png, One-Take Continuity, Script Sheet) / build single-file HTML / export (180 deg shutter MP4 + Oracle)"]
     L2["Layer 2: Optional Lightweight Recipes & Themes<br/>Title, Statement, Split, Gallery, Metric, Timeline, Grid, Spotlight / 7 THEMES + theme-from-image / backdrops / motion.js"]
-    L1["Layer 1: SuperSlide Core Runtime (Cinema v2.5 Flagship Path)<br/>gfx (WebGL2 + SSAO + Shafts + DoF + 6-mip Bloom + Halation + AgX) · stage (Shadow/SpecularAA/Fog/Reflection/PMREM IBL) · geo.js · GLSL_MATH/MEDIUM · TextBlock · Transitions (Live/Depth/Surface + 6 Neutral) · Audio DSP"]
+    L1["Layer 1: SuperSlide Core Runtime (Cinema v3.3 Flagship Path)<br/>gfx (WebGL2 + SSAO + Shafts + DoF + 6-mip Bloom + Halation + AgX) · stage (Shadow/SpecularAA/Fog/Reflection/PMREM IBL) · geo.js · GLSL_MATH/MEDIUM · TextBlock · Transitions (Live/Depth/Surface + 6 Neutral) · Audio DSP"]
 
     L3 --> L2
     L2 --> L1
-    L3 -. "Flagship & Cinema v2.5 path" .-> L1
+    L3 -. "Flagship & Cinema v3.3 path" .-> L1
 ```
 
 ### Why Three Layers?
 
-1. **Layer 1 (`superslide`)** is the primary Cinema v3.0 runtime: `ctx.stage()` (decoupled 4× MSAA HDR + linear depth, managed 2048px soft shadows synced to `stage.material()`, Kaplanyan `specularAA`, `env` softbox/window reflection presets, `gobo` architectural light-cookie projection + 3-way warm ground bounce, height-stratified dual-tint fog, volumetric sun `shafts`, native two-pass screen-space refraction via `userData.refractive = true` / `uBackMap` / `uBackBlurMap`, `stage.sky()`, `stage.dust()`, `stage.reflection()`, declarative `stage.director()` spline camera rig with auto-DoF, `stage.worldText()` shadowed in-world text, and procedural PMREM IBL for native Three.js materials), `gfx` (managed FBOs, `bakeTexture()`, `pingPong()`, 6-mip Bloom + Halation + AgX + 12-tap Golden-Angle Poisson DoF + GPU linear shutter), `geo.js` (`createInstancedField`, `mergeGeometries`, `createParametricSurface`, `createSurfaceRibbon`), `GLSL_MATERIALS` / `GLSL_MATH` / `GLSL_MEDIUM` / `GLSL_ATMOS` / `GLSL_OPTICS`, `TextBlock` (CJK line-wrap, custom glyph callbacks, `in3D()`, `inStage()`, legibility telemetry), transitions (`createLiveTransition`, `createDepthTransition`, `createSurfaceTransition`, `createShaderTransition`, `createCompositeTransition`, and 6 built-in neutral transitions), adaptive HUD (`hud: "auto"`), procedural Web Audio (`audio.param()`, `null` silence overrides, ducking & transition Foley), and deterministic `motion.js` (`catmullRom`, `staggeredCue`, `beatTimeline`, `ballisticBounce`, `dampedPendulum`, `evalDirector`, `spring`, `chase`, `cameraTrack`, `cue`).
-2. **Layer 2 (`superslide/recipes`)** is an **optional lightweight utility layer** for rapid structured decks and quick theme scaffolding (`recipes-demo`). Cinema v2.5 flagship visual essays author directly on Layer 1 per `skills/superslide-author/SKILL.md`.
+1. **Layer 1 (`superslide`)** is the primary Cinema v3.3 runtime: `ctx.stage()` (decoupled 4× MSAA HDR + linear depth, managed 2048px soft shadows synced to `stage.material()`, Kaplanyan `specularAA`, `env` softbox/window reflection presets, `gobo` architectural light-cookie projection + 3-way warm ground bounce, height-stratified dual-tint fog, volumetric sun `shafts`, native two-pass screen-space refraction via `userData.refractive = true` / `uBackMap` / `uBackBlurMap`, `stage.sky()`, `stage.dust()`, `stage.reflection()`, declarative `stage.director()` spline camera rig with auto-DoF, `stage.worldText()` shadowed in-world text, and procedural PMREM IBL for native Three.js materials), `gfx` (managed FBOs, `bakeTexture()`, `pingPong()`, 6-mip Bloom + Halation + AgX + 12-tap Golden-Angle Poisson DoF + GPU linear shutter), `geo.js` (`createInstancedField`, `mergeGeometries`, `createParametricSurface`, `createSurfaceRibbon`), `GLSL_MATERIALS` / `GLSL_MATH` / `GLSL_MEDIUM` / `GLSL_ATMOS` / `GLSL_OPTICS`, `TextBlock` (CJK line-wrap, custom glyph callbacks, `in3D()`, `inStage()`, legibility telemetry), transitions (`createLiveTransition`, `createDepthTransition`, `createSurfaceTransition`, `createShaderTransition`, `createCompositeTransition`, and 6 built-in neutral transitions), adaptive HUD (`hud: "auto"`), procedural Web Audio (`audio.param()`, `null` silence overrides, ducking & transition Foley), and deterministic `motion.js` (`catmullRom`, `staggeredCue`, `beatTimeline`, `ballisticBounce`, `dampedPendulum`, `evalDirector`, `spring`, `chase`, `cameraTrack`, `cue`).
+2. **Layer 2 (`superslide/recipes`)** is an **optional lightweight utility layer** for rapid structured decks and quick theme scaffolding (`recipes-demo`). Cinema v3.3 flagship visual essays author directly on Layer 1 per `skills/superslide-author/SKILL.md`.
 3. **Layer 3 (`cli/`)** closes the verification loop: `verify` renders beat-aligned evolution contact sheets (**`scene-*-evo.png`**), **6-frame One-Take boundary seam strips (`seam-*-strip.png`)**, shader/legibility checks, Anti-PPT craft telemetry, `One-Take Continuity` seam scoring, and runtime `.superslide-verify/script-sheet.md` extraction; `script` exports static deck scripts; `subset-fonts` subsets `.woff2` CJK glyph payloads; `build --thumbs` emits offline single-file `.html`; `export --verify` renders 180° shutter MP4s.
 
 ---
@@ -82,7 +82,7 @@ export const mySlide = {
 
 ## 3. Custom Transition Factories & Built-in Primitives (`superslide`)
 
-### Cinema v2.5 Custom Transition Factories (Primary Path)
+### Cinema v3.3 Custom Transition Factories (Primary Path)
 - `createLiveTransition({ dur, linked, host: "A" | "B", handoffStart, foley })` — renders the peer scene live into `s.liveTarget` inside the host's 3D world (`livePreview: "next" | "prev"`) so transitions physically cross worlds (`seamInDiff ≈ 0`).
 - `createDepthTransition({ dur, linked, field, frag, uniforms, onFrame, foley })` — exposes linear `depthLinA/B`, `depthNormA/B`, and automatic `dtMaskAA`, `dtSoftShadow`, `dtRimGlow` when `depthField(vec2 uv)` is defined.
 - `createSurfaceTransition({ dur, deform, specStrength, shadowStrength, backfaceTint, foley })` — renders outgoing `tA` onto a 3D deformed mesh with finite-difference normals, key light, specular, Fresnel, and shadow cast onto `tB`.

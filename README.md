@@ -1,6 +1,6 @@
 # js-superslide
 
-A modular **WebGL2 / Three.js Cinema v2.5 presentation engine** and **single-file HTML builder** extracted and engineered for AI agents.
+A modular **WebGL2 / Three.js Cinema v3.3 presentation engine** and **single-file HTML builder** extracted and engineered for AI agents.
 
 Every slide renders on a single fullscreen `<canvas id="stage">` with unified 3D shadow/reflection/IBL stages, procedural GLSL & instanced geometry helpers, GPU typography (Latin + automatic CJK subsetting via `subset-font`), cinematic SSAO + depth shafts + DoF + 6-mip Bloom + Halation + AgX post-processing, `createLiveTransition` / `createDepthTransition` / `createSurfaceTransition` factories, adaptive `hud: "auto"` contrast probing, procedural zero-asset Web Audio (explicit `null` silence, `audio.param()`, transition Foley & sidechain ducking), presenter chrome, and a built-in headless Chrome verification & narrative script loop.
 
