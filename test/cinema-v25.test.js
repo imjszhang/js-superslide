@@ -405,3 +405,85 @@ test("Cinema v3.0: GLSL_MATERIALS, physics/director motion primitives, gobo + bo
 
   stg.dispose();
 });
+
+test("Cinema v3.1: distance-softened organic gobo, stage.volumetrics raymarch + depth + disposal, sky gain, and gobo-lit CoC dust auto-focus", () => {
+  const { ctx, postCalls } = makeMockCtx();
+  ctx.gfx.H = 1080;
+  const stg = createStage(ctx, {
+    ibl: "none",
+    env: "window",
+    gobo: {
+      type: "window",
+      scale: 0.38,
+      bar: 0.07,
+      softness: 0.02,
+      strength: 0.85,
+      plane: [0, 0, -1, 3.45],
+      penumbra: 0.016,
+      organic: 0.55,
+      organicScale: 1.2,
+      sway: 0.28,
+    },
+  });
+
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboRefPlane.value.w - 3.45) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboOrganic.value.x - 0.55) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboOrganic.value.y - 1.2) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboOrganic.value.z - 0.016) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboOrganic.value.w - 0.28) < 1e-5);
+
+  stg.setLight({ goboPenumbra: 0.024, goboOrganic: 0.4, goboOrganicScale: 1.5, goboSway: 0.45, goboPlane: [1, 0, 0, 4.0] });
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboRefPlane.value.x - 1) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboRefPlane.value.w - 4.0) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboOrganic.value.z - 0.024) < 1e-5);
+
+  const mat = stg.material({ surface: `s.albedo = vec3(0.7);` });
+  assert.ok(mat.fragmentShader.includes("uGoboRefPlane"));
+  assert.ok(mat.fragmentShader.includes("uGoboOrganic"));
+
+  const sky = stg.sky({ gain: 2.3 });
+  assert.ok(Math.abs(sky.u.uSkyGain.value - 2.3) < 1e-5);
+  sky.set({ gain: 2.8 });
+  assert.ok(Math.abs(sky.u.uSkyGain.value - 2.8) < 1e-5);
+
+  const vol = stg.volumetrics({
+    boundsMin: [-5, 0, -3.4],
+    boundsMax: [5, 4, 3.8],
+    steps: 20,
+    density: 0.03,
+    windowPlane: [0, 0, -1, 3.45],
+    windowGlow: 0.25,
+  });
+  assert.equal(vol.rt, null);
+  vol.set({ density: 0.036, fade: 0.9 });
+  assert.ok(Math.abs(vol.uniforms.uVolDensity.value - 0.036) < 1e-5);
+
+  const dust = stg.dust({ count: 120, goboLit: true, shadowFloor: 0.03, cocStrength: 4.5 });
+  assert.equal(dust._autoFocus, true);
+  assert.equal(dust.uniforms.uGoboLit.value, 1);
+  assert.ok(dust.points.material.vertexShader.includes("stageGobo("));
+  assert.ok(dust.points.material.vertexShader.includes("uCocStrength"));
+  assert.ok(dust.points.material.vertexShader.includes("uEnergyBoost"));
+
+  const legacyDust = stg.dust({ count: 16 });
+  assert.equal(legacyDust.uniforms.uGoboLit.value, 0);
+  assert.equal(legacyDust.uniforms.uCocStrength.value, 0);
+
+  const dir = stg.director([{ beat: 0, at: 0, pos: [0, 2, 7], target: [0, 2, 0], fov: 35, aperture: 0 }], {
+    beats: [{ dur: 3, hold: 3 }],
+  });
+  dir.update({ beat: 0, at: () => 0, t: 1.2 });
+
+  stg.render({ id: "out" }, { t: 1.2 });
+  assert.ok(stg.depthRt !== null, "active stage.volumetrics() must allocate depth target");
+  assert.ok(vol.rt !== null, "active stage.volumetrics() must allocate half-res march target");
+  assert.ok(vol.marchPass.frag.includes("stageGobo("));
+  assert.ok(vol.applyPass.frag.includes("uVolFade"));
+  assert.ok(Math.abs(dust.uniforms.uDustFocus.value - 7.0) < 1e-4, "goboLit dust should auto-sync focus distance from director");
+  assert.ok(postCalls.some((c) => !c.copy && c.opts.depth !== null));
+
+  const allocatedVolRt = vol.rt;
+  stg.dispose();
+  assert.equal(allocatedVolRt.freed, true);
+  assert.equal(vol._disposed, true);
+});

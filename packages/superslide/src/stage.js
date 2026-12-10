@@ -139,18 +139,10 @@ function bakeProceduralIBL(renderer, presetName) {
   }
 }
 
-const STAGE_MAT_LIGHTING = `
-struct Surface {
-  vec3 albedo;
-  float roughness;
-  float metallic;
-  vec3 normal;
-  vec3 emissive;
-  float ao;
-  float sss;
-  vec3 sssCol;
-  float alpha;
-};
+const STAGE_GOBO_GLSL = `
+float _smIgn(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
 
 float _smHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -170,12 +162,23 @@ float _smNoise(vec2 p) {
 
 float stageGobo(vec3 worldPos, vec3 L) {
   if (uGoboType < 0.5) return 1.0;
-  vec3 upRef = abs(L.y) < 0.96 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-  vec3 rt = normalize(cross(upRef, L));
-  vec3 up = cross(L, rt);
+  vec3 Ln = normalize(L);
+  float rayDist = 0.0;
+  float nLen = length(uGoboRefPlane.xyz);
+  if (nLen > 1e-3 && uGoboOrganic.z > 1e-4) {
+    vec3 pn = uGoboRefPlane.xyz / nLen;
+    float denom = dot(Ln, pn);
+    if (abs(denom) > 1e-4) {
+      float tHit = (uGoboRefPlane.w / nLen - dot(worldPos, pn)) / denom;
+      rayDist = clamp(tHit, 0.0, 28.0);
+    }
+  }
+  vec3 upRef = abs(Ln.y) < 0.96 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 rt = normalize(cross(upRef, Ln));
+  vec3 up = cross(Ln, rt);
   vec2 guv = vec2(dot(worldPos, rt), dot(worldPos, up)) * uGoboParams.x + uGoboOffset;
   float bar = uGoboParams.y;
-  float soft = max(0.004, uGoboParams.z);
+  float soft = clamp(max(0.004, uGoboParams.z) + rayDist * max(0.0, uGoboOrganic.z), 0.004, 0.36);
   float str = clamp(uGoboParams.w, 0.0, 1.0);
   float mask = 1.0;
   if (uGoboType < 1.5) {
@@ -190,11 +193,40 @@ float stageGobo(vec3 worldPos, vec3 L) {
     float archTop = 1.0 - smoothstep(0.32 - bar, 0.32 - bar + soft, length(vec2(f.x, max(0.0, f.y - 0.55))));
     mask = side * archTop * smoothstep(0.02, 0.06, f.y);
   } else {
-    float n = _smNoise(guv * 2.8) * 0.62 + _smNoise(guv * 6.4 + vec2(3.1, 1.7)) * 0.38;
+    float sw = uTime * uGoboOrganic.w;
+    vec2 cp = guv * 2.8 + vec2(sin(sw + guv.y * 1.3), cos(sw * 0.78 + guv.x * 1.1)) * 0.14;
+    float n = _smNoise(cp) * 0.62 + _smNoise(cp * 2.28 + vec2(3.1, 1.7)) * 0.38;
     mask = smoothstep(0.42 - soft, 0.58 + soft, n);
+  }
+  if (uGoboOrganic.x > 1e-4 && uGoboType < 3.5) {
+    float sw = uTime * uGoboOrganic.w;
+    vec2 fp = guv * max(0.15, uGoboOrganic.y);
+    fp += vec2(
+      sin(sw * 0.92 + fp.y * 1.45) * 0.16 + sin(sw * 1.73 - fp.x * 0.8) * 0.05,
+      cos(sw * 0.74 + fp.x * 1.25) * 0.12
+    );
+    float lf = _smNoise(fp * 2.1) * 0.58 + _smNoise(fp * 4.7 + vec2(2.7, -1.9)) * 0.42;
+    float leafSoft = clamp(0.12 + rayDist * max(0.0, uGoboOrganic.z) * 0.85, 0.08, 0.34);
+    float dapple = smoothstep(0.45 - leafSoft, 0.58 + leafSoft, lf);
+    mask *= mix(1.0, dapple, clamp(uGoboOrganic.x, 0.0, 1.0));
   }
   return mix(1.0, mask, str);
 }
+`;
+
+const STAGE_MAT_LIGHTING = `
+struct Surface {
+  vec3 albedo;
+  float roughness;
+  float metallic;
+  vec3 normal;
+  vec3 emissive;
+  float ao;
+  float sss;
+  vec3 sssCol;
+  float alpha;
+};
+` + STAGE_GOBO_GLSL + `
 
 float stageShadow(vec4 sc, float ndl) {
   if (uHasShadow < 0.5) return 1.0;
@@ -507,6 +539,22 @@ export function createStage(ctx, opts = {}) {
       ),
     },
     uGoboOffset: { value: new THREE.Vector2(gobo?.offset?.[0] ?? 0, gobo?.offset?.[1] ?? 0) },
+    uGoboRefPlane: {
+      value: new THREE.Vector4(
+        gobo?.plane?.[0] ?? 0,
+        gobo?.plane?.[1] ?? 0,
+        gobo?.plane?.[2] ?? 0,
+        gobo?.plane?.[3] ?? 0
+      ),
+    },
+    uGoboOrganic: {
+      value: new THREE.Vector4(
+        gobo?.organic ?? 0,
+        gobo?.organicScale ?? 1.35,
+        gobo?.penumbra ?? 0,
+        gobo?.sway ?? 0.35
+      ),
+    },
     uBounceCol: { value: new THREE.Color().set(bounceColor) },
     uBounceStrength: { value: bounceStrength },
     uBackMap: { value: getFallbackWhiteTex() },
@@ -563,6 +611,7 @@ export function createStage(ctx, opts = {}) {
   const ownedReflections = [];
   const ownedDusts = [];
   const ownedSkies = [];
+  const ownedVolumetrics = [];
   const directorDof = { active: false, aperture: 0, focusDist: 5, maxBlur: 0.0085 };
 
   let rtBack = null;
@@ -643,6 +692,11 @@ export function createStage(ctx, opts = {}) {
       goboSoftness: nextGoboSoftness = null,
       goboStrength: nextGoboStrength = null,
       goboOffset: nextGoboOffset = null,
+      goboPlane: nextGoboPlane = null,
+      goboPenumbra: nextGoboPenumbra = null,
+      goboOrganic: nextGoboOrganic = null,
+      goboOrganicScale: nextGoboOrganicScale = null,
+      goboSway: nextGoboSway = null,
       bounceColor: nextBounceColor = null,
       bounceStrength: nextBounceStrength = null,
       specularAA: nextSpecAA = null,
@@ -692,6 +746,18 @@ export function createStage(ctx, opts = {}) {
           if (typeof nextGobo.softness === "number") sharedUniforms.uGoboParams.value.z = nextGobo.softness;
           if (typeof nextGobo.strength === "number") sharedUniforms.uGoboParams.value.w = nextGobo.strength;
           if (Array.isArray(nextGobo.offset)) sharedUniforms.uGoboOffset.value.set(nextGobo.offset[0] ?? 0, nextGobo.offset[1] ?? 0);
+          if (Array.isArray(nextGobo.plane)) {
+            sharedUniforms.uGoboRefPlane.value.set(
+              nextGobo.plane[0] ?? 0,
+              nextGobo.plane[1] ?? 0,
+              nextGobo.plane[2] ?? 0,
+              nextGobo.plane[3] ?? 0
+            );
+          }
+          if (typeof nextGobo.organic === "number") sharedUniforms.uGoboOrganic.value.x = nextGobo.organic;
+          if (typeof nextGobo.organicScale === "number") sharedUniforms.uGoboOrganic.value.y = nextGobo.organicScale;
+          if (typeof nextGobo.penumbra === "number") sharedUniforms.uGoboOrganic.value.z = nextGobo.penumbra;
+          if (typeof nextGobo.sway === "number") sharedUniforms.uGoboOrganic.value.w = nextGobo.sway;
         }
       }
       if (typeof nextGoboScale === "number") sharedUniforms.uGoboParams.value.x = nextGoboScale;
@@ -699,6 +765,18 @@ export function createStage(ctx, opts = {}) {
       if (typeof nextGoboSoftness === "number") sharedUniforms.uGoboParams.value.z = nextGoboSoftness;
       if (typeof nextGoboStrength === "number") sharedUniforms.uGoboParams.value.w = nextGoboStrength;
       if (Array.isArray(nextGoboOffset)) sharedUniforms.uGoboOffset.value.set(nextGoboOffset[0] ?? 0, nextGoboOffset[1] ?? 0);
+      if (Array.isArray(nextGoboPlane)) {
+        sharedUniforms.uGoboRefPlane.value.set(
+          nextGoboPlane[0] ?? 0,
+          nextGoboPlane[1] ?? 0,
+          nextGoboPlane[2] ?? 0,
+          nextGoboPlane[3] ?? 0
+        );
+      }
+      if (typeof nextGoboOrganic === "number") sharedUniforms.uGoboOrganic.value.x = nextGoboOrganic;
+      if (typeof nextGoboOrganicScale === "number") sharedUniforms.uGoboOrganic.value.y = nextGoboOrganicScale;
+      if (typeof nextGoboPenumbra === "number") sharedUniforms.uGoboOrganic.value.z = nextGoboPenumbra;
+      if (typeof nextGoboSway === "number") sharedUniforms.uGoboOrganic.value.w = nextGoboSway;
       if (nextBounceColor != null) setColorOrVec(sharedUniforms.uBounceCol.value, nextBounceColor);
       if (typeof nextBounceStrength === "number") sharedUniforms.uBounceStrength.value = nextBounceStrength;
       if (typeof nextSpecAA === "number") sharedUniforms.uSpecularAA.value = nextSpecAA;
@@ -865,7 +943,7 @@ ${varyings ? varyings.replace(/\bout\b/g, "in") : ""}
 uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uRimCol, uBounceCol;
 uniform sampler2D uShadowMap;
 uniform float uShadowBias, uShadowRadius, uHasShadow, uGoboType, uBounceStrength;
-uniform vec4 uGoboParams;
+uniform vec4 uGoboParams, uGoboRefPlane, uGoboOrganic;
 uniform vec2 uGoboOffset;
 uniform vec3 uFogCol, uFogSunCol, uCamPos;
 uniform float uFogDensity, uFogHeight, uFogBase, uHasFogSun, uFogSunExp, uFogSunStrength, uSpecularAA, uEnvStyle, uEnvIntensity, uHasBack, uTime;
@@ -1074,9 +1152,16 @@ void main() {
         onCustomDepth = null,
       } = {}
     ) {
+      const resolvedAperture = post.aperture ?? (directorDof.active ? directorDof.aperture : 0);
+      const resolvedFocusDist = post.focusDist ?? (directorDof.active ? directorDof.focusDist : 5.0);
+      const resolvedMaxBlur = post.maxBlur ?? (directorDof.active ? directorDof.maxBlur : 0.0085);
+
       sharedUniforms.uCamPos.value.copy(cam.position);
       sharedUniforms.uTime.value = s?.t || 0;
-      for (const d of ownedDusts) d.uniforms.uH.value = ctx.gfx.H || 720;
+      for (const d of ownedDusts) {
+        d.uniforms.uH.value = ctx.gfx.H || 720;
+        if (d._autoFocus) d.uniforms.uDustFocus.value = resolvedFocusDist;
+      }
       if (shadowCfg && shadowCfg.auto && !shadowUpdatedThisRender) {
         stage.updateShadow({ onCustomDepth });
       }
@@ -1155,15 +1240,16 @@ void main() {
         }
       }
 
-      const resolvedAperture = post.aperture ?? (directorDof.active ? directorDof.aperture : 0);
-      const resolvedFocusDist = post.focusDist ?? (directorDof.active ? directorDof.focusDist : 5.0);
-      const resolvedMaxBlur = post.maxBlur ?? (directorDof.active ? directorDof.maxBlur : 0.0085);
+      const activeVolumetrics = ownedVolumetrics.filter(
+        (v) => !v._disposed && v.uniforms.uVolFade.value > 1e-4 && (v.uniforms.uVolDensity.value > 1e-5 || v.uniforms.uVolWinGlow.value > 1e-5)
+      );
 
       const wantDepth = Boolean(
         depthTexture &&
           (forceDepth ||
             s?._wantDepth === true ||
             resolvedShafts !== null ||
+            activeVolumetrics.length > 0 ||
             resolvedAperture > 1e-4 ||
             (post.ao ?? 0) > 1e-4)
       );
@@ -1202,6 +1288,12 @@ void main() {
         s._depth = depthTex ? { texture: depthTex, near: cam.near, far: cam.far } : null;
       }
 
+      if (activeVolumetrics.length > 0) {
+        for (const vol of activeVolumetrics) {
+          vol._render(rt, depthTex, cam);
+        }
+      }
+
       const postSrc = typeof prePost === "function" ? prePost(rt, depthTex) || rt : rt;
       ctx.gfx.post(postSrc, out, {
         depth: depthTex,
@@ -1218,6 +1310,301 @@ void main() {
       });
     },
 
+    /**
+     * Half-resolution IGN-dithered 3D volumetric raymarch sampling the shared \`stageGobo()\`
+     * light field (plus optional managed \`uShadowMap\` visibility for exact architectural occlusion)
+     * and compositing additively onto \`stage.rt\` with a 5-tap rotated blur before \`gfx.post()\`.
+     */
+    volumetrics({
+      boundsMin = [-5, 0, -4],
+      boundsMax = [5, 4.5, 4],
+      steps = 16,
+      density = 0.022,
+      noiseScale = 1.05,
+      noiseSpeed = 0.06,
+      color = 0xfff0d6,
+      colorMixSun = 0.72,
+      phasePower = 2.2,
+      phaseFloor = 0.35,
+      shadowTest = true,
+      scale = 0.5,
+      fade = 1.0,
+      windowPlane = null,
+      windowGlow = 0.0,
+      windowColor = 0xfff0d4,
+      blurRadius = 1.2,
+    } = {}) {
+      let volRt = null;
+      let marchPass = null;
+      let applyPass = null;
+
+      const uVolMin = { value: new THREE.Vector3(boundsMin[0] ?? -5, boundsMin[1] ?? 0, boundsMin[2] ?? -4) };
+      const uVolMax = { value: new THREE.Vector3(boundsMax[0] ?? 5, boundsMax[1] ?? 4.5, boundsMax[2] ?? 4) };
+      const uVolSteps = { value: Math.max(4, Math.min(32, Math.round(steps))) };
+      const uVolDensity = { value: density };
+      const uVolNoise = { value: new THREE.Vector2(noiseScale, noiseSpeed) };
+      const uVolCol = { value: new THREE.Color().set(color) };
+      const uVolMixSun = { value: colorMixSun };
+      const uVolPhase = { value: new THREE.Vector2(phasePower, phaseFloor) };
+      const uVolShadowTest = { value: shadowTest ? 1 : 0 };
+      const uVolFade = { value: fade };
+      const uVolWinPlane = {
+        value: new THREE.Vector4(
+          windowPlane?.[0] ?? 0,
+          windowPlane?.[1] ?? 0,
+          windowPlane?.[2] ?? 0,
+          windowPlane?.[3] ?? 0
+        ),
+      };
+      const uVolWinGlow = { value: windowGlow };
+      const uVolWinCol = { value: new THREE.Color().set(windowColor) };
+      const uVolBlur = { value: blurRadius };
+      const uVolTexSize = { value: new THREE.Vector2(640, 360) };
+      const uNear = { value: cam.near };
+      const uFar = { value: cam.far };
+      const uHasDepth = { value: 0 };
+
+      const ensureVolPasses = () => {
+        if (volRt) return;
+        const prevOwner = ctx.gfx.owner;
+        ctx.gfx.owner = stageOwner;
+        try {
+          volRt = ctx.gfx.target({ depth: false, scale, samples: 0, type: THREE.HalfFloatType });
+          marchPass = ctx.gfx.pass(
+            `uniform vec3 uFw, uRt, uUp, uCamPos, uSunDir, uSunCol;
+             uniform vec3 uVolMin, uVolMax, uVolCol, uVolWinCol;
+             uniform vec2 uGoboOffset, uVolNoise, uVolPhase;
+             uniform vec4 uGoboParams, uGoboRefPlane, uGoboOrganic, uVolWinPlane;
+             uniform mat4 uShadowMatrix;
+             uniform sampler2D uShadowMap, tDepth;
+             uniform float uTan, uAsp, uNear, uFar, uHasDepth, uHasShadow, uGoboType;
+             uniform float uVolSteps, uVolDensity, uVolMixSun, uVolShadowTest, uVolWinGlow;
+             ${STAGE_GOBO_GLSL}
+             float _volShadow(vec3 wp) {
+               if (uVolShadowTest < 0.5 || uHasShadow < 0.5) return 1.0;
+               vec4 sc = uShadowMatrix * vec4(wp, 1.0);
+               vec3 proj = sc.xyz / max(sc.w, 1e-5) * 0.5 + 0.5;
+               if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) {
+                 return 0.0;
+               }
+               float dv = textureLod(uShadowMap, proj.xy, 0.0).r;
+               return proj.z - 0.0012 <= dv ? 1.0 : 0.0;
+             }
+             void main() {
+               vec2 ndc = vUv * 2.0 - 1.0;
+               vec3 rd = normalize(uFw + uRt * ndc.x * uTan * uAsp + uUp * ndc.y * uTan);
+               vec3 invRd = 1.0 / mix(rd, vec3(1e-5), lessThan(abs(rd), vec3(1e-5)));
+               vec3 tA = (uVolMin - uCamPos) * invRd;
+               vec3 tB = (uVolMax - uCamPos) * invRd;
+               vec3 tLo = min(tA, tB);
+               vec3 tHi = max(tA, tB);
+               float t0 = max(max(tLo.x, tLo.y), max(tLo.z, uNear));
+               float t1 = min(min(tHi.x, tHi.y), tHi.z);
+               if (uHasDepth > 0.5) {
+                 float rawD = textureLod(tDepth, vUv, 0.0).r;
+                 if (rawD < 0.99995) {
+                   float ndcZ = rawD * 2.0 - 1.0;
+                   float viewZ = (2.0 * uNear * uFar) / max(uFar + uNear - ndcZ * (uFar - uNear), 1e-4);
+                   float rayZ = viewZ / max(dot(rd, uFw), 0.12);
+                   t1 = min(t1, rayZ);
+                 }
+               }
+               if (t1 <= t0 + 1e-3) {
+                 o = vec4(0.0, 0.0, 0.0, 1.0);
+                 return;
+               }
+               vec3 Ln = normalize(uSunDir);
+               float mu = dot(rd, Ln);
+               float ph = uVolPhase.y + (1.0 - uVolPhase.y) * pow(max(0.5 + 0.5 * mu, 0.0), uVolPhase.x);
+               vec3 beamCol = mix(uVolCol, uSunCol, clamp(uVolMixSun, 0.0, 1.0));
+               float jit = _smIgn(gl_FragCoord.xy + mod(floor(uTime * 60.0), 64.0) * vec2(5.588238, 3.17));
+               int nSteps = int(clamp(uVolSteps, 4.0, 32.0));
+               float invN = 1.0 / float(nSteps);
+               float wnLen = length(uVolWinPlane.xyz);
+               vec3 wn = wnLen > 1e-3 ? uVolWinPlane.xyz / wnLen : vec3(0.0);
+               float wd = wnLen > 1e-3 ? uVolWinPlane.w / wnLen : 0.0;
+               float wDenom = wnLen > 1e-3 ? dot(Ln, wn) : 0.0;
+               vec3 acc = vec3(0.0);
+               for (int i = 0; i < 32; i++) {
+                 if (i >= nSteps) break;
+                 float f0 = (float(i) + jit) * invN;
+                 float f1 = (float(i + 1) + jit) * invN;
+                 float s0 = mix(f0, f0 * f0, 0.42);
+                 float s1 = mix(f1, f1 * f1, 0.42);
+                 float tm = t0 + (t1 - t0) * 0.5 * (s0 + s1);
+                 float dt = (t1 - t0) * (s1 - s0);
+                 vec3 p = uCamPos + rd * tm;
+                 float vis = _volShadow(p);
+                 float lit = vis > 0.001 ? vis * stageGobo(p, Ln) : 0.0;
+                 if (lit > 0.001 && uVolDensity > 1e-5) {
+                   vec3 fp = p * uVolNoise.x + vec3(-uTime * uVolNoise.y * 0.85, uTime * uVolNoise.y * 0.42, uTime * uVolNoise.y * 0.31);
+                   float nA = _smNoise(fp.xy + fp.z * 0.73);
+                   float nB = _smNoise(fp.xz * 1.85 - fp.y * 0.61 + vec2(4.1, 2.3));
+                   float den = 0.68 + 0.56 * (nA * 0.62 + nB * 0.38);
+                   float nearFade = smoothstep(uNear + 0.15, uNear + 1.05, tm);
+                   acc += beamCol * (lit * den * ph * uVolDensity * nearFade * dt);
+                 }
+                 if (uVolWinGlow > 1e-5 && vis > 0.001 && wnLen > 1e-3 && abs(wDenom) > 1e-3) {
+                   float distWin = max((wd - dot(p, wn)) / wDenom, 0.0);
+                   acc += uVolWinCol * (uVolWinGlow * 0.045 / (1.0 + distWin * distWin * 0.42)) * dt;
+                 }
+               }
+               o = vec4(max(acc, vec3(0.0)), 1.0);
+             }`,
+            {
+              uTime: sharedUniforms.uTime,
+              uFw: new THREE.Vector3(0, 0, -1),
+              uRt: new THREE.Vector3(1, 0, 0),
+              uUp: new THREE.Vector3(0, 1, 0),
+              uCamPos: new THREE.Vector3(0, 1.5, 6),
+              uTan: 0.3,
+              uAsp: 16 / 9,
+              uNear,
+              uFar,
+              uHasDepth,
+              tDepth: getFallbackWhiteTex(),
+              uSunDir: sharedUniforms.uSunDir,
+              uSunCol: sharedUniforms.uSunCol,
+              uShadowMap: sharedUniforms.uShadowMap,
+              uShadowMatrix: sharedUniforms.uShadowMatrix,
+              uHasShadow: sharedUniforms.uHasShadow,
+              uGoboType: sharedUniforms.uGoboType,
+              uGoboParams: sharedUniforms.uGoboParams,
+              uGoboOffset: sharedUniforms.uGoboOffset,
+              uGoboRefPlane: sharedUniforms.uGoboRefPlane,
+              uGoboOrganic: sharedUniforms.uGoboOrganic,
+              uVolMin,
+              uVolMax,
+              uVolSteps,
+              uVolDensity,
+              uVolNoise,
+              uVolCol,
+              uVolMixSun,
+              uVolPhase,
+              uVolShadowTest,
+              uVolWinPlane,
+              uVolWinGlow,
+              uVolWinCol,
+            }
+          );
+          applyPass = ctx.gfx.pass(
+            `uniform sampler2D tVol;
+             uniform vec2 uVolTexSize;
+             uniform float uVolFade, uVolBlur;
+             void main() {
+               vec2 px = (uVolBlur / max(uVolTexSize, vec2(1.0)));
+               vec3 c = texture(tVol, vUv).rgb * 0.28;
+               c += texture(tVol, clamp(vUv + vec2(1.0, 0.333) * px, 0.001, 0.999)).rgb * 0.18;
+               c += texture(tVol, clamp(vUv - vec2(1.0, 0.333) * px, 0.001, 0.999)).rgb * 0.18;
+               c += texture(tVol, clamp(vUv + vec2(-0.333, 1.0) * px, 0.001, 0.999)).rgb * 0.18;
+               c += texture(tVol, clamp(vUv - vec2(-0.333, 1.0) * px, 0.001, 0.999)).rgb * 0.18;
+               o = vec4(max(c * uVolFade, vec3(0.0)), 1.0);
+             }`,
+            {
+              tVol: volRt.texture,
+              uVolTexSize,
+              uVolFade,
+              uVolBlur,
+            },
+            { blending: THREE.AdditiveBlending, transparent: true }
+          );
+        } finally {
+          ctx.gfx.owner = prevOwner;
+        }
+      };
+
+      const uniforms = {
+        uVolMin,
+        uVolMax,
+        uVolSteps,
+        uVolDensity,
+        uVolNoise,
+        uVolCol,
+        uVolMixSun,
+        uVolPhase,
+        uVolShadowTest,
+        uVolFade,
+        uVolWinPlane,
+        uVolWinGlow,
+        uVolWinCol,
+        uVolBlur,
+      };
+
+      const handle = {
+        _disposed: false,
+        uniforms,
+        get rt() {
+          return volRt;
+        },
+        get marchPass() {
+          return marchPass;
+        },
+        get applyPass() {
+          return applyPass;
+        },
+        _render(targetRt, depthTex, activeCam) {
+          ensureVolPasses();
+          stage.cameraBasis(activeCam, marchPass.u);
+          uNear.value = activeCam.near;
+          uFar.value = activeCam.far;
+          marchPass.u.tDepth.value = depthTex || getFallbackWhiteTex();
+          uHasDepth.value = depthTex ? 1 : 0;
+          marchPass.render(volRt, false);
+          applyPass.u.tVol.value = volRt.texture;
+          uVolTexSize.value.set(volRt.width || 640, volRt.height || 360);
+          applyPass.render(targetRt, false);
+        },
+        set(next = {}) {
+          if (Array.isArray(next.boundsMin)) uVolMin.value.set(next.boundsMin[0] ?? 0, next.boundsMin[1] ?? 0, next.boundsMin[2] ?? 0);
+          if (Array.isArray(next.boundsMax)) uVolMax.value.set(next.boundsMax[0] ?? 0, next.boundsMax[1] ?? 0, next.boundsMax[2] ?? 0);
+          if (typeof next.steps === "number") uVolSteps.value = Math.max(4, Math.min(32, Math.round(next.steps)));
+          if (typeof next.density === "number") uVolDensity.value = next.density;
+          if (typeof next.noiseScale === "number") uVolNoise.value.x = next.noiseScale;
+          if (typeof next.noiseSpeed === "number") uVolNoise.value.y = next.noiseSpeed;
+          if (next.color != null) setColorOrVec(uVolCol.value, next.color);
+          if (typeof next.colorMixSun === "number") uVolMixSun.value = next.colorMixSun;
+          if (typeof next.phasePower === "number") uVolPhase.value.x = next.phasePower;
+          if (typeof next.phaseFloor === "number") uVolPhase.value.y = next.phaseFloor;
+          if (typeof next.shadowTest === "boolean") uVolShadowTest.value = next.shadowTest ? 1 : 0;
+          if (typeof next.fade === "number") uVolFade.value = next.fade;
+          if (Array.isArray(next.windowPlane)) {
+            uVolWinPlane.value.set(
+              next.windowPlane[0] ?? 0,
+              next.windowPlane[1] ?? 0,
+              next.windowPlane[2] ?? 0,
+              next.windowPlane[3] ?? 0
+            );
+          }
+          if (typeof next.windowGlow === "number") uVolWinGlow.value = next.windowGlow;
+          if (next.windowColor != null) setColorOrVec(uVolWinCol.value, next.windowColor);
+          if (typeof next.blurRadius === "number") uVolBlur.value = next.blurRadius;
+          return handle;
+        },
+        setFade(v) {
+          uVolFade.value = v;
+          return handle;
+        },
+        dispose() {
+          if (handle._disposed) return;
+          handle._disposed = true;
+          if (volRt) {
+            ctx.gfx.free(volRt);
+            volRt = null;
+          }
+          if (marchPass) {
+            marchPass.dispose();
+            marchPass = null;
+          }
+          if (applyPass) {
+            applyPass.dispose();
+            applyPass = null;
+          }
+        },
+      };
+      ownedVolumetrics.push(handle);
+      return handle;
+    },
+
     dust({
       count = 260,
       bounds = [9, 4.2, 7],
@@ -1227,6 +1614,13 @@ void main() {
       opacity = 0.42,
       drift = 0.22,
       seed = 4096,
+      goboLit = false,
+      shadowTest = goboLit,
+      shadowFloor = 0.03,
+      cocStrength = goboLit ? 4.2 : 0,
+      focusDist = 0,
+      maxPointPx = 26,
+      energyBoost = 2.4,
     } = {}) {
       const rand = seededRandom(seed);
       const positions = new Float32Array(count * 3);
@@ -1248,6 +1642,13 @@ void main() {
       const uSize = { value: size };
       const uDrift = { value: drift };
       const uH = { value: ctx.gfx.H || 720 };
+      const uGoboLit = { value: goboLit ? 1 : 0 };
+      const uShadowTest = { value: shadowTest ? 1 : 0 };
+      const uShadowFloor = { value: shadowFloor };
+      const uCocStrength = { value: cocStrength };
+      const uDustFocus = { value: focusDist > 0 ? focusDist : directorDof.focusDist };
+      const uMaxPointPx = { value: maxPointPx };
+      const uEnergyBoost = { value: energyBoost };
       const mat = new THREE.RawShaderMaterial({
         glslVersion: THREE.GLSL3,
         transparent: true,
@@ -1258,19 +1659,42 @@ void main() {
           uSunDir: sharedUniforms.uSunDir,
           uSunCol: sharedUniforms.uSunCol,
           uCamPos: sharedUniforms.uCamPos,
+          uGoboType: sharedUniforms.uGoboType,
+          uGoboParams: sharedUniforms.uGoboParams,
+          uGoboOffset: sharedUniforms.uGoboOffset,
+          uGoboRefPlane: sharedUniforms.uGoboRefPlane,
+          uGoboOrganic: sharedUniforms.uGoboOrganic,
+          uShadowMap: sharedUniforms.uShadowMap,
+          uShadowMatrix: sharedUniforms.uShadowMatrix,
+          uHasShadow: sharedUniforms.uHasShadow,
           uCol,
           uOpacity,
           uSize,
           uDrift,
           uH,
+          uGoboLit,
+          uShadowTest,
+          uShadowFloor,
+          uCocStrength,
+          uDustFocus,
+          uMaxPointPx,
+          uEnergyBoost,
         },
         vertexShader: `precision highp float;
         in vec3 position;
         in vec4 aSeed;
-        uniform mat4 modelViewMatrix, projectionMatrix;
-        uniform float uTime, uSize, uDrift, uH;
+        uniform mat4 modelViewMatrix, projectionMatrix, uShadowMatrix;
+        uniform sampler2D uShadowMap;
+        uniform vec3 uSunDir;
+        uniform vec2 uGoboOffset;
+        uniform vec4 uGoboParams, uGoboRefPlane, uGoboOrganic;
+        uniform float uTime, uSize, uDrift, uH, uGoboType, uHasShadow;
+        uniform float uGoboLit, uShadowTest, uShadowFloor, uCocStrength, uDustFocus, uMaxPointPx, uEnergyBoost;
         out vec4 vSeed;
         out vec3 vWorld;
+        out float vLit;
+        out float vEnergy;
+        ${STAGE_GOBO_GLSL}
         void main() {
           float t = uTime * aSeed.y * uDrift + aSeed.x;
           vec3 p = position + vec3(
@@ -1281,26 +1705,52 @@ void main() {
           vWorld = p;
           vSeed = aSeed;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          float d = max(0.22, -mv.z);
+          float basePx = (uSize * aSeed.z * uH) / max(0.4, d);
+          float coc = uCocStrength > 1e-4 ? abs(1.0 / d - 1.0 / max(uDustFocus, 0.25)) * uCocStrength + 1.0 : 1.0;
+          float sz = clamp(max(basePx * coc, uCocStrength > 1e-4 ? 1.0 : 1.5), 1.0, uMaxPointPx);
+          vEnergy = uCocStrength > 1e-4
+            ? min(1.0, (basePx * basePx) / max(sz * sz, 1e-3) * uEnergyBoost + 0.015) * smoothstep(0.18, 0.55, d)
+            : 1.0;
+          float lit = 1.0;
+          if (uGoboLit > 0.5) {
+            float g = stageGobo(p, uSunDir);
+            float sh = 1.0;
+            if (uShadowTest > 0.5 && uHasShadow > 0.5) {
+              vec4 sc = uShadowMatrix * vec4(p, 1.0);
+              vec3 proj = sc.xyz / max(sc.w, 1e-5) * 0.5 + 0.5;
+              if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) {
+                sh = 0.0;
+              } else {
+                float dv = textureLod(uShadowMap, proj.xy, 0.0).r;
+                sh = proj.z - 0.0012 <= dv ? 1.0 : 0.0;
+              }
+            }
+            lit = g * sh + uShadowFloor;
+          }
+          vLit = lit;
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = clamp((uSize * aSeed.z * uH) / max(0.4, -mv.z), 1.5, 22.0);
+          gl_PointSize = sz;
         }`,
         fragmentShader: `precision highp float;
         in vec4 vSeed;
         in vec3 vWorld;
+        in float vLit;
+        in float vEnergy;
         uniform vec3 uCamPos, uSunDir, uSunCol, uCol;
-        uniform float uOpacity, uTime;
+        uniform float uOpacity, uTime, uCocStrength;
         out vec4 o;
         void main() {
           vec2 c = gl_PointCoord * 2.0 - 1.0;
           float r2 = dot(c, c);
           if (r2 > 1.0) discard;
-          float softBokeh = pow(1.0 - r2, 1.85);
+          float softBokeh = uCocStrength > 1e-4 ? smoothstep(1.0, 0.45, sqrt(r2)) : pow(1.0 - r2, 1.85);
           vec3 V = normalize(vWorld - uCamPos);
           float mie = pow(max(dot(V, normalize(uSunDir)), 0.0), 4.0) * 1.65 + 0.35;
           float twinkle = 0.65 + 0.35 * sin(uTime * 1.6 * vSeed.y + vSeed.x * 3.0);
           vec3 tint = mix(uCol, uSunCol, 0.42);
-          float a = softBokeh * uOpacity * vSeed.w * twinkle * clamp(mie * 0.6, 0.25, 1.35);
-          o = vec4(tint * a * 1.4, a);
+          float a = softBokeh * uOpacity * vSeed.w * twinkle * clamp(mie * 0.65, 0.28, 1.45) * vLit * vEnergy;
+          o = uCocStrength > 1e-4 ? vec4(tint * a * 1.5, 1.0) : vec4(tint * a * 1.45, a);
         }`,
       });
       const points = new THREE.Points(geo, mat);
@@ -1308,6 +1758,7 @@ void main() {
       points.frustumCulled = false;
       scene.add(points);
       const handle = {
+        _autoFocus: focusDist <= 0,
         points,
         uniforms: mat.uniforms,
         setOpacity(v) {
@@ -1315,6 +1766,10 @@ void main() {
         },
         setColor(c) {
           setColorOrVec(uCol.value, c);
+        },
+        setFocus(d) {
+          handle._autoFocus = !(d > 0);
+          if (d > 0) uDustFocus.value = d;
         },
         dispose() {
           scene.remove(points);
@@ -1340,6 +1795,7 @@ void main() {
       cloudCoverage = 0.44,
       cloudHeight = 42,
       cloudSpeed = 1.0,
+      gain = 1.0,
     } = {}) {
       const prevOwner = ctx.gfx.owner;
       ctx.gfx.owner = stageOwner;
@@ -1349,7 +1805,7 @@ void main() {
           GLSL_ATMOS +
             `
             uniform vec3 uFw, uRt, uUp, uSunDir, uZenith, uHoriz, uSunColSky, uGroundSky, uCamPos;
-            uniform float uTan, uAsp, uCloudsOn, uCloudCov, uCloudH, uCloudSpd, uSunInt, uStageTime;
+            uniform float uTan, uAsp, uCloudsOn, uCloudCov, uCloudH, uCloudSpd, uSunInt, uStageTime, uSkyGain;
             void main() {
               vec2 ndc = vUv * 2.0 - 1.0;
               vec3 rd = normalize(uFw + uRt * ndc.x * uTan * uAsp + uUp * ndc.y * uTan);
@@ -1362,7 +1818,7 @@ void main() {
               if (rd.y < 0.0) {
                 col = mix(uHoriz, uGroundSky, smoothstep(0.0, -0.35, rd.y));
               }
-              o = vec4(max(col, vec3(0.0)), 1.0);
+              o = vec4(max(col * uSkyGain, vec3(0.0)), 1.0);
             }`,
           {
             uFw: new THREE.Vector3(0, 0, -1),
@@ -1382,6 +1838,7 @@ void main() {
             uCloudCov: cloudCoverage,
             uCloudH: cloudHeight,
             uCloudSpd: cloudSpeed,
+            uSkyGain: gain,
           }
         );
       } finally {
@@ -1406,6 +1863,7 @@ void main() {
           if (typeof next.cloudCoverage === "number") pass.u.uCloudCov.value = next.cloudCoverage;
           if (typeof next.cloudHeight === "number") pass.u.uCloudH.value = next.cloudHeight;
           if (typeof next.cloudSpeed === "number") pass.u.uCloudSpd.value = next.cloudSpeed;
+          if (typeof next.gain === "number") pass.u.uSkyGain.value = next.gain;
           return handle;
         },
         dispose() {
@@ -1495,6 +1953,7 @@ void main() {
       for (const r of ownedReflections) r.dispose();
       for (const d of ownedDusts) d.dispose();
       for (const sk of ownedSkies) sk.dispose();
+      for (const vol of ownedVolumetrics) vol.dispose();
       keyLight.shadow?.map?.dispose();
     },
   };

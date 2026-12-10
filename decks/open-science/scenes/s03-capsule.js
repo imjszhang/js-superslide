@@ -1,16 +1,18 @@
 /**
- * Scene 03 · `capsule` (`medium: "tactile"`, Stage 2 Flagship Hero — Cinema v3.0)
+ * Scene 03 · `capsule` (`medium: "tactile"`, Stage 2 Flagship Hero — Cinema v3.1)
  *
  * Real-world sunlit architectural research atelier — ZERO 3D CanvasTexture plaques,
- * ZERO dark-void sci-fi emissive glow. Showcases all 5 Cinema v3.0 engine pillars:
- *   1. `stage.sky()` live morning-to-golden-hour cloud sky outside a recessed oak mullion window
- *      + `gobo: "window"` architectural daylight patches + 3-way warm oak bounce lighting
- *   2. `GLSL_MATERIALS` non-emissive tactile surfaces (`surfPlaster`, `surfWood`, `surfPaper`, `surfBrushedMetal`)
- *   3. Native 2-pass screen-space refraction (`userData.refractive = true` + `refractBack`) on thick
- *      chamfered clear crown-glass archival seal lids & vertical beveled security screen
- *   4. `stage.director()` Catmull-Rom 4-shot cinema spline camera rig with auto rack-focus DoF
+ * ZERO dark-void sci-fi emissive glow. Showcases Cinema v3.0 + v3.1 physical optics:
+ *   1. `stage.sky()` HDR daylight morning-to-golden-hour cloud sky outside a recessed oak mullion window
+ *      + fixed-frame distance-softened `gobo: "window"` with swaying exterior foliage dapple + 3-way warm oak bounce
+ *   2. `stage.volumetrics()` half-res IGN-dithered 3D volumetric Tyndall light curtain locked to `uShadowMap` & `stageGobo()`
+ *      + `stage.dust({ goboLit: true })` optical CoC energy-conserving golden motes synced to director rack-focus
+ *   3. `GLSL_MATERIALS` non-emissive tactile surfaces (`surfPlaster`, `surfWood`, `surfPaper`, `surfBrushedMetal`)
+ *   4. Native 2-pass screen-space refraction (`userData.refractive = true` + `refractBack`) on thick
+ *      chamfered clear crown-glass archival seal lids with machined brass barrel hinges & beveled security screen
+ *   5. `stage.director()` Catmull-Rom 4-shot cinema spline camera rig with auto rack-focus DoF
  *      + `beatTimeline`, `staggeredCue`, `ballisticBounce`, and `cameraShake` physical motion
- *   5. `stage.worldText()` lit, gobo-shaded, shadow-receiving archival typography printed directly
+ *   6. `stage.worldText()` lit, gobo-shaded, shadow-receiving serif archival typography printed directly
  *      onto the cotton folio cover beneath the refracting crown-glass block
  */
 
@@ -203,25 +205,69 @@ function buildAtelierRoom(stg, plasterMat, frameWoodMat) {
   };
 }
 
-/** Stamped vermilion-enamel credential token with heavy machined outer brass collar. */
+/** Paired machined brass rear barrel-hinge bases bolted onto the titanium plate behind the dossier (`y = 0.112, z = -0.665`). */
+function buildHingeBaseGeo() {
+  const parts = [];
+  for (const cx of [-0.50, 0.50]) {
+    const foot = buildChamferSlabGeo(0.24, 0.022, 0.10, 0.004, 0.006);
+    foot.translate(cx, 0.036, -0.64);
+    const riserL = new THREE.BoxGeometry(0.064, 0.072, 0.052);
+    riserL.translate(cx - 0.074, 0.078, -0.664);
+    const riserR = new THREE.BoxGeometry(0.064, 0.072, 0.052);
+    riserR.translate(cx + 0.074, 0.078, -0.664);
+    const knuckL = new THREE.CylinderGeometry(0.028, 0.028, 0.066, 16);
+    knuckL.rotateZ(Math.PI * 0.5);
+    knuckL.translate(cx - 0.074, 0.112, -0.664);
+    const knuckR = new THREE.CylinderGeometry(0.028, 0.028, 0.066, 16);
+    knuckR.rotateZ(Math.PI * 0.5);
+    knuckR.translate(cx + 0.074, 0.112, -0.664);
+    const pin = new THREE.CylinderGeometry(0.015, 0.015, 0.242, 12);
+    pin.rotateZ(Math.PI * 0.5);
+    pin.translate(cx, 0.112, -0.664);
+    parts.push(foot, riserL, riserR, knuckL, knuckR, pin);
+  }
+  return mergeGeometries(parts, { disposeInputs: true });
+}
+
+/** Paired center hinge knuckles + brass glass clamping saddles attached inside `glassPivot` (`origin = hinge pin`). */
+function buildHingeLeafGeo() {
+  const parts = [];
+  for (const cx of [-0.50, 0.50]) {
+    const centerKnuck = new THREE.CylinderGeometry(0.030, 0.030, 0.076, 16);
+    centerKnuck.rotateZ(Math.PI * 0.5);
+    centerKnuck.translate(cx, 0.0, -0.004);
+    const spine = new THREE.BoxGeometry(0.112, 0.184, 0.026);
+    spine.translate(cx, 0.088, 0.008);
+    const botStrap = buildChamferSlabGeo(0.118, 0.020, 0.145, 0.004, 0.006);
+    botStrap.translate(cx, -0.006, 0.068);
+    const topStrap = buildChamferSlabGeo(0.118, 0.020, 0.145, 0.004, 0.006);
+    topStrap.translate(cx, 0.168, 0.068);
+    const capScrew = new THREE.CylinderGeometry(0.018, 0.018, 0.014, 12);
+    capScrew.translate(cx, 0.188, 0.088);
+    parts.push(centerKnuck, spine, botStrap, topStrap, capScrew);
+  }
+  return mergeGeometries(parts, { disposeInputs: true });
+}
+
+/** Two-tone credential token geometry: tall outer machined brass collar + recessed vermilion enamel core + index lug. */
 function buildKeyTokenGeo() {
-  const outer = new THREE.TorusGeometry(0.125, 0.030, 12, 24);
+  const outer = new THREE.TorusGeometry(0.125, 0.030, 14, 28);
   outer.rotateX(Math.PI * 0.5);
-  const core = new THREE.CylinderGeometry(0.105, 0.105, 0.044, 24);
-  const notch = new THREE.BoxGeometry(0.09, 0.050, 0.042);
-  notch.translate(0.12, 0, 0);
+  const core = new THREE.CylinderGeometry(0.104, 0.104, 0.038, 28);
+  const notch = new THREE.BoxGeometry(0.086, 0.046, 0.040);
+  notch.translate(0.124, 0, 0);
   return mergeGeometries([outer, core, notch], { disposeInputs: true });
 }
 
-/** Graceful flat brass drafting ribbon bridging the frozen original cradle and open Fork cradle. */
+/** Graceful flat-crowned brass drafting ribbon sweeping gently across the sunlit front oak apron from original to Fork. */
 function buildBrassArcGeo() {
   const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.0, 0.022, 0.0),
-    new THREE.Vector3(0.28, 0.022, -0.42),
-    new THREE.Vector3(0.72, 0.022, -0.38),
-    new THREE.Vector3(1.0, 0.022, 0.0),
+    new THREE.Vector3(0.0, 0.018, 0.68),
+    new THREE.Vector3(0.32, 0.018, 1.06),
+    new THREE.Vector3(0.68, 0.018, 1.06),
+    new THREE.Vector3(1.0, 0.018, 0.68),
   ]);
-  return new THREE.TubeGeometry(curve, 52, 0.015, 8, false);
+  return new THREE.TubeGeometry(curve, 64, 0.018, 12, false);
 }
 
 /** Complete tactile archival `.science` dossier assembly grounded flush on `y = 0`. */
@@ -292,28 +338,41 @@ function createDossierRig(
     coverGroup.add(rv);
   }
 
-  // Real shadowed, gobo-lit 3D world ink printed cleanly inside the engraved cotton border rule
+  // Real shadowed, gobo-lit 3D world ink printed cleanly inside the double engraved cotton border rule
   if (labelBlock) {
-    const lg = labelBlock.inStage(stg, 0.0038, { shadowWeight: 0.78, fogWeight: 0.9, polygonOffset: true, renderOrder: 2 });
+    const lg = labelBlock.inStage(stg, 0.0041, { shadowWeight: 0.78, fogWeight: 0.9, polygonOffset: true, renderOrder: 2 });
     lg.rotation.x = -Math.PI * 0.5;
-    lg.position.set(0, 0.038, -0.06);
+    lg.position.set(0, 0.038, -0.05);
     coverGroup.add(lg);
   }
   if (badgeBlock) {
     const bg = badgeBlock.inStage(stg, 0.0033, { shadowWeight: 0.78, fogWeight: 0.9, polygonOffset: true, renderOrder: 2 });
     bg.rotation.x = -Math.PI * 0.5;
-    bg.position.set(0, 0.038, 0.29);
+    bg.position.set(0, 0.038, 0.295);
     coverGroup.add(bg);
   }
 
-  // Thick beveled clear crown-glass archival seal lid (`userData.refractive = true` -> Pass 2 refraction!)
+  // Twin machined brass rear barrel-hinge knuckles bolted straight onto the baseplate
+  const hingeBaseGeo = buildHingeBaseGeo();
+  const hingeBase = new THREE.Mesh(hingeBaseGeo, brassMat);
+  hingeBase.castShadow = true;
+  hingeBase.receiveShadow = true;
+  deckGroup.add(hingeBase);
+
+  // Thick beveled clear crown-glass archival seal lid pivoted physically on the rear brass barrel hinges
   const glassPivot = new THREE.Group();
-  glassPivot.position.set(0, 0.112, -0.66);
+  glassPivot.position.set(0, 0.112, -0.664);
   deckGroup.add(glassPivot);
+
+  const hingeLeafGeo = buildHingeLeafGeo();
+  const hingeLeaf = new THREE.Mesh(hingeLeafGeo, brassMat);
+  hingeLeaf.castShadow = true;
+  hingeLeaf.receiveShadow = true;
+  glassPivot.add(hingeLeaf);
 
   const glassGeo = buildChamferSlabGeo(1.72, 0.175, 1.34, 0.034, 0.036);
   const glassMesh = new THREE.Mesh(glassGeo, glassMat);
-  glassMesh.position.set(0, 0, 0.66);
+  glassMesh.position.set(0, 0, 0.664);
   glassMesh.userData.refractive = true;
   glassMesh.userData.noShadow = true;
   glassPivot.add(glassMesh);
@@ -341,6 +400,8 @@ function createDossierRig(
     coverGroup,
     glassPivot,
     glassMesh,
+    hingeBase,
+    hingeLeaf,
     clampL,
     clampR,
     dispose() {
@@ -350,6 +411,8 @@ function createDossierRig(
       folioGeo.dispose();
       coverGeo.dispose();
       rivetGeo.dispose();
+      hingeBaseGeo.dispose();
+      hingeLeafGeo.dispose();
       glassGeo.dispose();
       clampGeo.dispose();
     },
@@ -384,22 +447,27 @@ export const s03Capsule = {
       envIntensity: 1.18,
       gobo: {
         type: "window",
-        scale: 0.38,
-        bar: 0.075,
-        softness: 0.048,
-        strength: 0.84,
-        offset: [0.22, 0.06],
+        scale: 0.34,
+        bar: 0.056,
+        softness: 0.018,
+        strength: 0.80,
+        offset: [0.18, 0.04],
+        plane: [0, 0, -1, 3.45],
+        penumbra: 0.014,
+        organic: 0.48,
+        organicScale: 1.18,
+        sway: 0.32,
       },
-      bounceColor: 0xd4a46d,
-      bounceStrength: 0.44,
+      bounceColor: 0xd8a66e,
+      bounceStrength: 0.46,
       shadow: {
         size: 2048,
-        extent: 7.5,
+        extent: 8.4,
         near: 0.5,
-        far: 32,
+        far: 34,
         dir: [0.64, 0.48, -0.60],
-        target: [0.0, 0.45, -0.2],
-        dist: 14,
+        target: [0.0, 0.55, -0.2],
+        dist: 14.5,
         bias: 0.00042,
         radius: 2.2,
         auto: false,
@@ -419,50 +487,79 @@ export const s03Capsule = {
       aa: "fxaa",
     });
 
-    // Pillar 1: Live physical Rayleigh/Mie morning sky with sculpted drifting volumetric clouds outside window
+    // Pillar 1: HDR luminous Rayleigh/Mie morning-to-golden-hour sky outside window (drives natural mullion light-wrap)
     const sky = stg.sky({
-      zenith: 0x225496,
-      horizon: 0xdce4ee,
-      sunColor: 0xffe8c2,
-      ground: 0xc2b6a4,
-      sunIntensity: 0.98,
+      zenith: 0x6f94be,
+      horizon: 0xf4efe4,
+      sunColor: 0xfff3dc,
+      ground: 0xd0c2ad,
+      sunIntensity: 1.85,
       clouds: true,
-      cloudCoverage: 0.50,
-      cloudHeight: 22,
-      cloudSpeed: 1.25,
+      cloudCoverage: 0.44,
+      cloudHeight: 24,
+      cloudSpeed: 1.15,
+      gain: 2.2,
     });
 
     const refl = stg.reflection({ planeY: 0, scale: 0.5 });
 
-    // Subtle sunlit dust motes floating inside the warm morning window light beam
-    const dust = stg.dust({
-      count: 190,
-      bounds: [7.6, 3.2, 4.6],
-      center: [0.6, 1.55, -0.6],
-      size: 0.032,
-      color: 0xfff0d2,
-      opacity: 0.26,
-      drift: 0.18,
-      seed: 314159,
+    // Pillar 2 (Cinema v3.1): Half-res IGN-dithered 3D volumetric Tyndall light curtain emerging through the right window
+    const volumetrics = stg.volumetrics({
+      boundsMin: [-5.2, 0.02, -3.42],
+      boundsMax: [5.4, 4.18, 3.8],
+      steps: 22,
+      density: 0.028,
+      noiseScale: 0.92,
+      noiseSpeed: 0.075,
+      color: 0xfff1d8,
+      colorMixSun: 0.68,
+      phasePower: 2.0,
+      phaseFloor: 0.44,
+      shadowTest: true,
+      scale: 0.5,
+      fade: 1.0,
+      windowPlane: [0, 0, -1, 3.45],
+      windowGlow: 0.40,
+      windowColor: 0xfff3dc,
+      blurRadius: 1.22,
     });
 
-    // Pillar 2: Non-emissive tactile physical surfaces via GLSL_MATERIALS
+    // Gobo- and shadow-gated golden dust motes with optical CoC bokeh & inverse-area energy conservation
+    const dust = stg.dust({
+      count: 1080,
+      bounds: [8.4, 3.6, 5.8],
+      center: [0.55, 1.55, -0.35],
+      size: 0.0135,
+      color: 0xfff2d6,
+      opacity: 0.88,
+      drift: 0.16,
+      seed: 314159,
+      goboLit: true,
+      shadowTest: true,
+      shadowFloor: 0.022,
+      cocStrength: 4.8,
+      maxPointPx: 26,
+      energyBoost: 2.65,
+    });
+
+    // Pillar 3: Non-emissive tactile physical surfaces via GLSL_MATERIALS
     const plasterMat = stg.material({
       extraFrag: GLSL_MATERIALS,
       surface: `
-        surfPlaster(vWorld, vec3(0.76, 0.72, 0.65), vNormal, s.albedo, s.roughness, s.normal);
-        // Sculpted room-corner falloff + angled daylight sunlight window throw hitting mid-right wall
-        float cornerL = smoothstep(-5.8, -0.8, vWorld.x);
-        float baseGrad = smoothstep(0.0, 1.5, vWorld.y);
-        float topGrad = smoothstep(5.2, 2.0, vWorld.y);
-        vec2 winHit = vec2(vWorld.x - 0.15, vWorld.y - 2.35) * vec2(0.52, 0.68);
-        float wallSunPatch = exp(-dot(winHit, winHit)) * smoothstep(-3.0, 0.4, vWorld.x);
-        float mullX = smoothstep(0.03, 0.075, abs(fract(vWorld.x * 0.68 + 0.15) - 0.5));
-        float mullY = smoothstep(0.03, 0.075, abs(fract(vWorld.y * 0.62 - 0.08) - 0.5));
-        float sunThrow = wallSunPatch * mullX * mullY;
-        s.albedo *= (0.86 + 0.34 * sunThrow);
-        s.ao = (0.44 + 0.56 * cornerL) * (0.64 + 0.36 * baseGrad) * (0.62 + 0.38 * topGrad);
-        s.emissive = vec3(0.42, 0.32, 0.20) * sunThrow * 0.36;
+        surfPlaster(vWorld, vec3(0.43, 0.38, 0.32), vNormal, s.albedo, s.roughness, s.normal);
+        // Physical room-corner AO + inverse-distance indirect skylight wrap radiating off the right window jamb (x = 1.55)
+        float distWin = max(0.0, 1.58 - vWorld.x);
+        float winFalloff = 1.0 / (1.0 + distWin * distWin * 0.42);
+        float winVert = smoothstep(0.45, 1.75, vWorld.y) * smoothstep(4.95, 3.15, vWorld.y);
+        float jambWrap = exp(-distWin * 0.98) * winVert;
+        float cornerL = smoothstep(-5.8, 1.05, vWorld.x);
+        float wainscotCrevice = smoothstep(0.86, 1.32, vWorld.y);
+        float topCorner = smoothstep(4.95, 1.85, vWorld.y);
+        float floorCorner = smoothstep(0.0, 1.25, vWorld.y);
+        s.ao = (0.09 + 0.24 * cornerL + 0.62 * winFalloff) * (0.56 + 0.44 * floorCorner) * (0.60 + 0.40 * topCorner) * (0.74 + 0.26 * wainscotCrevice);
+        // Subtle indirect warm bounce hugging the deep window reveal edge (aligned strictly with the physical jamb, zero pasted grid)
+        vec3 bounceGlow = mix(vec3(0.86, 0.84, 0.80), uSunCol * 0.42, 0.48);
+        s.emissive = bounceGlow * jambWrap * 0.19;
       `,
     });
 
@@ -508,9 +605,9 @@ export const s03Capsule = {
         vec3 reflCol = texture(uReflMap, clamp(rUv + jit, 0.002, 0.998)).rgb;
         vec3 V = normalize(uCamPos - vWorld);
         float fres = fresnelSchlick(max(dot(V, s.normal), 0.0), 0.028);
-        float reflAmt = fres * (1.0 - s.roughness) * 0.42;
-        s.emissive = reflCol * reflAmt;
-        s.ao = smoothstep(-4.8, -2.1, p.y) * 0.35 + 0.65;
+        float reflAmt = fres * (1.0 - s.roughness) * 0.29;
+        s.emissive = min(reflCol, vec3(2.4)) * reflAmt;
+        s.ao = (smoothstep(-4.8, -1.9, p.y) * 0.42 + 0.58) * (smoothstep(-5.4, -0.6, p.x) * 0.30 + 0.70);
       `,
     });
 
@@ -523,10 +620,11 @@ export const s03Capsule = {
     });
 
     const brassMat = stg.material({
+      specularAA: 1.02,
       extraFrag: GLSL_MATERIALS,
       surface: `
         surfBrushedMetal(vec2(vWorld.x * 1.8 + vWorld.z, vWorld.y * 2.4), vec3(0.76, 0.58, 0.31), vec2(26.0, 4.0), vNormal, s.albedo, s.roughness, s.metallic, s.normal);
-        s.roughness = clamp(s.roughness, 0.16, 0.30);
+        s.roughness = clamp(s.roughness, 0.19, 0.32);
       `,
     });
 
@@ -558,18 +656,32 @@ export const s03Capsule = {
       stg.material({
         extraFrag: GLSL_MATERIALS + GLSL_MATH,
         surface: `
-          vec3 stock = ${isFork ? "vec3(0.95, 0.91, 0.82)" : "vec3(0.91, 0.88, 0.82)"};
+          vec3 stock = ${isFork ? "vec3(0.95, 0.91, 0.83)" : "vec3(0.92, 0.89, 0.83)"};
           surfPaper(vUv * 2.0, stock, vNormal, s.albedo, s.roughness, s.normal);
-          float inFrame = step(0.08, vUv.x) * step(vUv.x, 0.92) * step(0.09, vUv.y) * step(vUv.y, 0.91);
-          float borderX = aaLine(abs(vUv.x - 0.5) - 0.42, 0.0032) * step(0.09, vUv.y) * step(vUv.y, 0.91);
-          float borderY = aaLine(abs(vUv.y - 0.5) - 0.41, 0.0032) * step(0.08, vUv.x) * step(vUv.x, 0.92);
-          float divider = aaLine(vUv.y - 0.62, 0.0028) * step(0.18, vUv.x) * step(vUv.x, 0.82);
-          vec3 inkRule = ${isFork ? "vec3(0.68, 0.36, 0.11)" : "vec3(0.14, 0.40, 0.36)"};
-          s.albedo = mix(s.albedo, inkRule, clamp(borderX + borderY + divider * 0.7, 0.0, 1.0) * 0.55);
-          // Subtle warm embossed seal swatch bar near top edge
-          float bar = step(0.42, vUv.x) * step(vUv.x, 0.58) * step(0.20, vUv.y) * step(vUv.y, 0.235) * inFrame;
-          s.albedo = mix(s.albedo, inkRule, bar * 0.82);
-          s.sss = 0.25;
+          vec2 c = abs(vUv - 0.5);
+          // Delicate archival double border rule
+          float outX = aaLine(c.x - 0.428, 0.0029) * step(c.y, 0.418);
+          float outY = aaLine(c.y - 0.418, 0.0029) * step(c.x, 0.428);
+          float inX = aaLine(c.x - 0.402, 0.0018) * step(c.y, 0.390);
+          float inY = aaLine(c.y - 0.390, 0.0018) * step(c.x, 0.402);
+          // Four crisp mathematical corner (+) optical registration crosshairs
+          vec2 cr = abs(c - vec2(0.354, 0.338));
+          float crossH = aaLine(cr.y, 0.0020) * step(cr.x, 0.022);
+          float crossV = aaLine(cr.x, 0.0020) * step(cr.y, 0.026);
+          float crossMarks = clamp(crossH + crossV, 0.0, 1.0);
+          // Center folio rule & fine editorial scale ticks along bottom inner margin
+          float divider = aaLine(vUv.y - 0.618, 0.0022) * step(c.x, 0.31);
+          float divEnd = aaLine(abs(c.x - 0.31), 0.0021) * step(abs(vUv.y - 0.618), 0.012);
+          float tickRow = step(0.846, vUv.y) * step(vUv.y, 0.869) * step(c.x, 0.24);
+          float ticks = aaLine(fract(vUv.x * 28.0) - 0.5, 0.042) * tickRow * 0.72;
+          float majorTick = aaLine(fract(vUv.x * 7.0) - 0.5, 0.026) * step(0.836, vUv.y) * step(vUv.y, 0.869) * step(c.x, 0.24) * 0.88;
+          // Refined slim embossed crest stripe near upper rule
+          float bar = step(c.x, 0.072) * step(0.196, vUv.y) * step(vUv.y, 0.212);
+          vec3 inkRule = ${isFork ? "vec3(0.62, 0.30, 0.08)" : "vec3(0.09, 0.35, 0.31)"};
+          float lineInk = clamp(outX + outY + (inX + inY) * 0.66 + crossMarks * 0.84 + divider * 0.78 + divEnd * 0.82 + ticks + majorTick, 0.0, 1.0);
+          s.albedo = mix(s.albedo, inkRule, lineInk * 0.72);
+          s.albedo = mix(s.albedo, inkRule, bar * 0.90);
+          s.sss = 0.24;
           s.sssCol = vec3(1.0, 0.96, 0.88);
         `,
       });
@@ -590,7 +702,7 @@ export const s03Capsule = {
         in vec3 normal;
         in vec2 uv;
         uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
-        out vec3 vWorld, vNormal, vViewN;
+        out vec3 vWorld, vNormal, vViewN, vLocalN;
         out vec2 vUv;
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
@@ -598,11 +710,12 @@ export const s03Capsule = {
           vec3 wn = normalize(transpose(inverse(mat3(modelMatrix))) * normal);
           vNormal = wn;
           vViewN = normalize(mat3(viewMatrix) * wn);
+          vLocalN = normalize(normal);
           vUv = uv;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }`,
         fragmentShader: `precision highp float;
-        in vec3 vWorld, vNormal, vViewN;
+        in vec3 vWorld, vNormal, vViewN, vLocalN;
         in vec2 vUv;
         uniform vec3 uCamPos, uSunDir, uSunCol, uSkyCol, uGroundCol, uRimCol;
         uniform sampler2D uBackMap, uBackBlurMap;
@@ -622,8 +735,8 @@ export const s03Capsule = {
           float ndh = max(dot(N, H), 0.0);
           float fres = fresnelSchlick(ndv, 0.045);
 
-          // Real bevel/side edge mineral soda-lime green glass absorption
-          float isEdge = smoothstep(0.92, 0.45, abs(N.y));
+          // True object-space bevel/side mineral soda-lime glass absorption (stays crystal-clear when hinged wide open!)
+          float isEdge = smoothstep(0.92, 0.45, abs(normalize(vLocalN).y));
           float pathLen = mix(0.14, 1.35, clamp(isEdge * 0.8 + (1.0 - ndv) * 0.6, 0.0, 1.0));
           vec3 sigma = vec3(${coolTint[0]}, ${coolTint[1]}, ${coolTint[2]});
           vec3 transTint = beerAbsorb(sigma, pathLen);
@@ -660,42 +773,42 @@ export const s03Capsule = {
     deskMesh.userData.noShadow = true;
     stg.add(deskMesh);
 
-    // Pillar 5: Lit, shadowed, gobo-receiving in-world archival typography sized with clean gallery margins
+    // Pillar 5: Lit, shadowed, gobo-receiving editorial serif archival typography printed onto cotton stock
     const primaryLabel = ctx.text(".science", {
-      size: 62,
-      font: "displayBold",
-      color: "#1a1917",
+      size: 88,
+      font: "serif",
+      color: "#171513",
       align: "center",
       valign: "middle",
       tracking: -0.02,
-      raster: 1.8,
+      raster: 2.0,
     });
     const primaryBadge = ctx.text("READ-ONLY", {
       size: 36,
       font: "monoMed",
-      color: "#14544a",
+      color: "#114b42",
       align: "center",
       valign: "middle",
-      tracking: 0.10,
-      raster: 1.8,
+      tracking: 0.11,
+      raster: 1.9,
     });
     const forkLabel = ctx.text("Fork", {
-      size: 68,
-      font: "displayBold",
-      color: "#1a1917",
+      size: 94,
+      font: "serif",
+      color: "#171513",
       align: "center",
       valign: "middle",
-      tracking: -0.02,
-      raster: 1.8,
+      tracking: -0.015,
+      raster: 2.0,
     });
     const forkBadge = ctx.text("WRITABLE", {
       size: 36,
       font: "monoMed",
-      color: "#8a4212",
+      color: "#7f3b0e",
       align: "center",
       valign: "middle",
-      tracking: 0.10,
-      raster: 1.8,
+      tracking: 0.11,
+      raster: 1.9,
     });
 
     const primaryRig = createDossierRig(stg, {
@@ -841,11 +954,26 @@ export const s03Capsule = {
     const tokenMat = stg.material({
       instanced: true,
       attributes: "in vec4 aInstA;",
-      extraFrag: GLSL_MATERIALS,
+      varyings: "out vec3 vLocalTok;",
+      displace: "vLocalTok = pos;",
+      extraFrag: GLSL_MATERIALS + GLSL_MATH,
       surface: `
-        surfBrushedMetal(vWorld.xz * 8.0, vec3(0.68, 0.17, 0.11), vec2(18.0, 18.0), vNormal, s.albedo, s.roughness, s.metallic, s.normal);
-        s.metallic = 0.28;
-        s.roughness = 0.28;
+        float r = length(vLocalTok.xz);
+        float isNotch = step(0.088, vLocalTok.x) * step(abs(vLocalTok.z), 0.025);
+        float isCollar = clamp(smoothstep(0.095, 0.103, r) + isNotch, 0.0, 1.0);
+        vec3 bAlb, bNrm;
+        float bRough, bMetal;
+        surfBrushedMetal(vec2(vLocalTok.x * 26.0, vLocalTok.z * 26.0), vec3(0.84, 0.66, 0.34), vec2(22.0, 6.0), vNormal, bAlb, bRough, bMetal, bNrm);
+        vec3 waxAlb = vec3(0.75, 0.155, 0.098);
+        float grooveA = aaLine(r - 0.097, 0.0048);
+        float grooveB = aaLine(r - 0.068, 0.0026);
+        float centerPip = 1.0 - smoothstep(0.015, 0.020, r);
+        float isBrass = clamp(isCollar + centerPip * 0.92, 0.0, 1.0);
+        s.albedo = mix(waxAlb, bAlb, isBrass);
+        s.albedo *= (1.0 - clamp(grooveA * 0.74 + grooveB * 0.44, 0.0, 0.78));
+        s.metallic = mix(0.05, 0.92, isBrass);
+        s.roughness = mix(0.42, clamp(bRough, 0.15, 0.27), isBrass);
+        s.normal = normalize(mix(vNormal, bNrm, isBrass));
       `,
     });
     const tokenGeo = buildKeyTokenGeo();
@@ -878,32 +1006,32 @@ export const s03Capsule = {
       }
     );
 
-    // Monumental restrained 2D editorial ink typography on quiet unobstructed plaster wall
+    // Monumental restrained 2D luminous cream-white editorial typography resting against velvety shaded plaster
     const ov = new Overlay(ctx.gfx, ctx.view);
-    const inkColor = "#161411";
-    const metaColor = "#423b33";
+    const inkColor = "#f5f0e6";
+    const metaColor = "#d9d0c0";
 
     const b0Head = ov.add(ctx.text("所以我们开源了\nAIPOCH Open-Science。", {
-      x: 96, y: 78, size: 68, font: "cjkBold", color: inkColor,
+      x: 100, y: 80, size: 68, font: "cjkBold", color: inkColor,
       align: "left", valign: "top", leading: 1.16,
     }));
     const b0Meta = ov.add(ctx.text("Apache-2.0 · 5,041 Stars · 本地优先", {
-      x: 98, y: 254, size: 22, font: "monoMed", color: metaColor,
+      x: 102, y: 256, size: 22, font: "monoMed", color: metaColor,
       align: "left", valign: "top", tracking: 0.04,
     }));
 
     const b1Head = ov.add(ctx.text("把代码、数据与过程，\n压进一份 .science。", {
-      x: 96, y: 78, size: 68, font: "cjkBold", color: inkColor,
+      x: 100, y: 80, size: 68, font: "cjkBold", color: inkColor,
       align: "left", valign: "top", leading: 1.16,
     }));
 
     const b2Head = ov.add(ctx.text("别人点开只读验真，\n带不走你的密钥。", {
-      x: 96, y: 78, size: 68, font: "cjkBold", color: inkColor,
+      x: 100, y: 80, size: 68, font: "cjkBold", color: inkColor,
       align: "left", valign: "top", leading: 1.16,
     }));
 
     const b3Head = ov.add(ctx.text("一键 Fork，\n换你的数据继续跑。", {
-      x: 96, y: 78, size: 68, font: "cjkBold", color: inkColor,
+      x: 100, y: 80, size: 68, font: "cjkBold", color: inkColor,
       align: "left", valign: "top", leading: 1.16,
     }));
 
@@ -918,18 +1046,29 @@ export const s03Capsule = {
     let forkSfx = false;
     let lastT = 0;
 
-    const cZenMorn = new THREE.Color(0x205294);
-    const cZenGold = new THREE.Color(0x3a5b86);
-    const cHorMorn = new THREE.Color(0xd2dfed);
-    const cHorGold = new THREE.Color(0xf4be7e);
-    const cSunMorn = new THREE.Color(0xffe9c8);
-    const cSunGold = new THREE.Color(0xffb866);
-    const cSkyFillMorn = new THREE.Color(0x527599);
-    const cSkyFillGold = new THREE.Color(0x58687c);
+    const cZenMorn = new THREE.Color(0x6d92bc);
+    const cZenGold = new THREE.Color(0x9b8c78);
+    const cHorMorn = new THREE.Color(0xf4efe4);
+    const cHorGold = new THREE.Color(0xffe6bf);
+    const cSunMorn = new THREE.Color(0xffeed2);
+    const cSunGold = new THREE.Color(0xffbd6c);
+    const cSkyFillMorn = new THREE.Color(0x7c8691);
+    const cSkyFillGold = new THREE.Color(0x69645e);
+    const cVolMorn = new THREE.Color(0xfff1d8);
+    const cVolGold = new THREE.Color(0xffdfa8);
+    const cGroundMorn = new THREE.Color(0x281c11);
+    const cGroundGold = new THREE.Color(0x311d0c);
+    const cBounceMorn = new THREE.Color(0xdca96e);
+    const cBounceGold = new THREE.Color(0xf0a04c);
     const curZen = new THREE.Color();
     const curHor = new THREE.Color();
     const curSun = new THREE.Color();
     const curSkyFill = new THREE.Color();
+    const curVol = new THREE.Color();
+    const curGround = new THREE.Color();
+    const curBounce = new THREE.Color();
+    const curSkyScaled = new THREE.Color();
+    const curRimScaled = new THREE.Color();
     const shaftCol = new THREE.Color(0xffe8c2);
     const tokDummy = new THREE.Object3D();
 
@@ -1039,13 +1178,13 @@ export const s03Capsule = {
         primaryRig.coverGroup.position.set(fan2 * 0.04, 0.074 + fan2 * 0.05, fan2 * -0.02);
         primaryRig.coverGroup.rotation.y = fan2 * 0.05;
 
-        // Thick crown-glass block descends flat onto the aligned stack
+        // Thick crown-glass seal lid swings smoothly shut on its rear machined brass barrel hinges
         const gOp = s.beat < 1 ? 0 : s.beat > 1 ? 1 : b1.glassAlpha;
         const gDrop = s.beat < 1 ? 0 : s.beat > 1 ? 1 : b1.glassDrop;
         uPrimaryGlassOp.value = gOp;
-        primaryRig.glassMesh.visible = gOp > 0.01;
-        primaryRig.glassPivot.position.y = lerp(0.88, 0.112, gDrop);
-        primaryRig.glassPivot.rotation.x = lerp(-0.16, 0.0, gDrop);
+        primaryRig.glassPivot.visible = gOp > 0.01;
+        primaryRig.glassPivot.position.y = 0.112;
+        primaryRig.glassPivot.rotation.x = lerp(-1.18, 0.0, gDrop);
 
         // Side brass clamp bars glide strictly flush along the sloped cradle guide rods (zero floating)
         const clampP = s.beat < 1 ? 0 : s.beat > 1 ? 1 : clamp(b1.clampSnap, 0, 1.03);
@@ -1131,13 +1270,13 @@ export const s03Capsule = {
           forkRig.root.rotation.y = -0.14 * b3.forkSlide + (ptrSx - 0.5) * 0.14;
           uForkGlassOp.value = smoothRange(0.0, 0.28, b3.forkSlide);
 
-          // Clamps slide smoothly outward ON the widened cradle guide rods while glass lid hinges open
-          const lidExtra = (0.5 - ptrSy) * 0.28;
-          const lidP = clamp(b3.lidLift + lidExtra * b3.lidLift, 0.05, 1.25);
+          // Clamps slide smoothly outward ON the widened cradle guide rods while glass lid swings wide open on its brass hinges
+          const lidExtra = (0.5 - ptrSy) * 0.24;
+          const lidP = clamp(b3.lidLift + lidExtra * b3.lidLift, 0.05, 1.18);
           forkRig.clampL.position.set(lerp(-0.86, -1.03, b3.unclamp), 0.015, 0);
           forkRig.clampR.position.set(lerp(0.86, 1.03, b3.unclamp), 0.015, 0);
-          forkRig.glassPivot.position.y = 0.112 + lidP * 0.05;
-          forkRig.glassPivot.rotation.x = -lidP * 0.62;
+          forkRig.glassPivot.position.y = 0.112;
+          forkRig.glassPivot.rotation.x = -lidP * 1.18;
 
           forkLabel.show(smoothRange(0.25, 0.72, b3.forkSlide), { style: crispFade(4) });
           forkBadge.show(smoothRange(0.55, 0.96, b3.lidLift), { style: crispFade(4) });
@@ -1146,7 +1285,7 @@ export const s03Capsule = {
           const dz = fz;
           brassArc.position.set(primX, 0, 0);
           brassArc.rotation.y = -Math.atan2(dz, Math.max(0.01, dx));
-          brassArc.scale.set(Math.hypot(dx, dz), 1, 1);
+          brassArc.scale.set(Math.hypot(dx, dz), 0.40, 1);
         } else {
           forkLabel.show(0);
           forkBadge.show(0);
@@ -1165,25 +1304,30 @@ export const s03Capsule = {
             : null;
         director.update(s, { shake, offsetPos: ptrOff, focusOverride });
 
-        // Slow natural sunlight progression: crisp morning daylight -> rich golden afternoon rays
+        // Natural sunlight progression: crisp airy warm morning daylight -> rich golden-hour Tyndall curtain
         const wGold = b3.golden;
         curZen.copy(cZenMorn).lerp(cZenGold, wGold);
         curHor.copy(cHorMorn).lerp(cHorGold, wGold);
         curSun.copy(cSunMorn).lerp(cSunGold, wGold);
         curSkyFill.copy(cSkyFillMorn).lerp(cSkyFillGold, wGold);
+        curVol.copy(cVolMorn).lerp(cVolGold, wGold);
+        curGround.copy(cGroundMorn).lerp(cGroundGold, wGold);
+        curBounce.copy(cBounceMorn).lerp(cBounceGold, wGold);
+        curSkyScaled.copy(curSkyFill).multiplyScalar(lerp(0.40, 0.34, wGold));
+        curRimScaled.copy(curSun).multiplyScalar(0.72);
 
-        const driftAng = s.t * 0.004;
         stg.setLight({
-          dir: [lerp(0.60, 0.78, wGold) + driftAng, lerp(0.52, 0.27, wGold), -0.58],
+          dir: [lerp(0.62, 0.78, wGold), lerp(0.48, 0.28, wGold), -0.58],
           color: curSun,
-          intensity: lerp(2.85, 4.15, wGold),
-          sky: curSkyFill.clone().multiplyScalar(0.58),
-          ground: new THREE.Color(0x20170f).lerp(new THREE.Color(0x2d1b0c), wGold),
-          rim: curSun.clone().multiplyScalar(0.72),
-          bounceColor: new THREE.Color(0xd2a066).lerp(new THREE.Color(0xec9e4e), wGold),
-          bounceStrength: lerp(0.38, 0.62, wGold),
-          goboOffset: [0.22 + s.t * 0.003, 0.06 - wGold * 0.10],
-          goboStrength: lerp(0.78, 0.90, wGold),
+          intensity: lerp(3.35, 4.45, wGold),
+          sky: curSkyScaled,
+          ground: curGround,
+          rim: curRimScaled,
+          bounceColor: curBounce,
+          bounceStrength: lerp(0.50, 0.66, wGold),
+          goboOffset: [0.18, 0.04],
+          goboStrength: lerp(0.76, 0.86, wGold),
+          goboOrganic: lerp(0.44, 0.54, wGold),
           fogColor: curHor,
           fogSunColor: curSun,
         });
@@ -1191,11 +1335,18 @@ export const s03Capsule = {
           zenith: curZen,
           horizon: curHor,
           sunColor: curSun,
-          sunIntensity: lerp(0.95, 1.28, wGold),
-          cloudCoverage: lerp(0.50, 0.42, wGold),
+          sunIntensity: lerp(1.85, 2.55, wGold),
+          cloudCoverage: lerp(0.44, 0.36, wGold),
+          gain: lerp(2.15, 2.55, wGold),
         });
-        dust.setColor(wGold > 0.4 ? 0xffe4b8 : 0xfff3de);
-        dust.setOpacity(lerp(0.22, 0.36, wGold));
+        volumetrics.set({
+          color: curVol,
+          windowColor: curHor,
+          density: lerp(0.032, 0.048, wGold),
+          windowGlow: lerp(0.36, 0.54, wGold),
+        });
+        dust.setColor(wGold > 0.4 ? 0xffe4b6 : 0xfff4e0);
+        dust.setOpacity(lerp(0.76, 1.05, wGold));
         shaftCol.copy(curSun);
 
         // Ultra-clean editorial single headlines on the left plaster wall
@@ -1215,25 +1366,25 @@ export const s03Capsule = {
           forceDepth: true,
           shafts: {
             color: shaftCol,
-            strength: 0.20,
+            strength: 0.12,
             decay: 0.93,
-            density: 0.90,
+            density: 0.88,
             falloff: 2.3,
           },
           post: {
             ao: 0.78,
             aoRadius: 0.85,
             aoBias: 0.038,
-            exposure: 1.02,
-            bloom: 0.16,
-            threshold: 1.08,
-            halation: 0.18,
+            exposure: 1.00,
+            bloom: 0.24,
+            threshold: 0.96,
+            halation: 0.28,
             tone: "agx",
             aa: "fxaa",
-            contrast: 1.20,
-            saturation: 1.08,
-            vignette: 0.26,
-            grain: 0.015,
+            contrast: 1.22,
+            saturation: 1.06,
+            vignette: 0.30,
+            grain: 0.016,
             time: s.t,
           },
         });

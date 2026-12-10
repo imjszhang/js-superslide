@@ -726,8 +726,8 @@ uniform sampler2D tA,uShadowMap;
 uniform vec2 uPx,uGoboOffset;
 uniform float uAlpha,uLinear,uGain,uPpu,uShadowWeight,uFogWeight;
 uniform float uShadowBias,uShadowRadius,uHasShadow,uGoboType,uBounceStrength;
-uniform float uFogDensity,uFogHeight,uFogBase,uHasFogSun,uFogSunExp,uFogSunStrength;
-uniform vec4 uGoboParams;
+uniform float uFogDensity,uFogHeight,uFogBase,uHasFogSun,uFogSunExp,uFogSunStrength,uTime;
+uniform vec4 uGoboParams,uGoboRefPlane,uGoboOrganic;
 uniform vec3 uSunDir,uSunCol,uSkyCol,uGroundCol,uBounceCol,uFogCol,uFogSunCol,uCamPos;
 float _tsGlyph(vec2 u){
   return any(lessThan(u,vCell.xy))||any(lessThan(vCell.zw,u))?0.:texture(tA,u).a;
@@ -753,14 +753,33 @@ float _tsShadow(vec4 sc,float ndl){
   }
   return lit/8.0;
 }
+float _tsNoise(vec2 p){
+  vec2 i=floor(p),f=fract(p);
+  vec2 u=f*f*(3.0-2.0*f);
+  return mix(
+    mix(_tsHash(i),_tsHash(i+vec2(1.0,0.0)),u.x),
+    mix(_tsHash(i+vec2(0.0,1.0)),_tsHash(i+vec2(1.0,1.0)),u.x),
+    u.y
+  );
+}
 float _tsGobo(vec3 wp,vec3 L){
   if(uGoboType<0.5) return 1.0;
-  vec3 upRef=abs(L.y)<0.96?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0);
-  vec3 rt=normalize(cross(upRef,L));
-  vec3 up=cross(L,rt);
+  vec3 Ln=normalize(L);
+  float rayDist=0.0;
+  float nLen=length(uGoboRefPlane.xyz);
+  if(nLen>1e-3&&uGoboOrganic.z>1e-4){
+    vec3 pn=uGoboRefPlane.xyz/nLen;
+    float denom=dot(Ln,pn);
+    if(abs(denom)>1e-4){
+      rayDist=clamp((uGoboRefPlane.w/nLen-dot(wp,pn))/denom,0.0,28.0);
+    }
+  }
+  vec3 upRef=abs(Ln.y)<0.96?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0);
+  vec3 rt=normalize(cross(upRef,Ln));
+  vec3 up=cross(Ln,rt);
   vec2 guv=vec2(dot(wp,rt),dot(wp,up))*uGoboParams.x+uGoboOffset;
   float bar=uGoboParams.y;
-  float soft=max(0.004,uGoboParams.z);
+  float soft=clamp(max(0.004,uGoboParams.z)+rayDist*max(0.0,uGoboOrganic.z),0.004,0.36);
   float str=clamp(uGoboParams.w,0.0,1.0);
   float mask=1.0;
   if(uGoboType<1.5){
@@ -775,8 +794,19 @@ float _tsGobo(vec3 wp,vec3 L){
     float archTop=1.0-smoothstep(0.32-bar,0.32-bar+soft,length(vec2(f.x,max(0.0,f.y-0.55))));
     mask=side*archTop*smoothstep(0.02,0.06,f.y);
   }else{
-    float n=sin(guv.x*4.1)*cos(guv.y*3.7)*0.5+0.5;
-    mask=smoothstep(0.35-soft,0.65+soft,n);
+    float sw=uTime*uGoboOrganic.w;
+    vec2 cp=guv*2.8+vec2(sin(sw+guv.y*1.3),cos(sw*0.78+guv.x*1.1))*0.14;
+    float n=_tsNoise(cp)*0.62+_tsNoise(cp*2.28+vec2(3.1,1.7))*0.38;
+    mask=smoothstep(0.42-soft,0.58+soft,n);
+  }
+  if(uGoboOrganic.x>1e-4&&uGoboType<3.5){
+    float sw=uTime*uGoboOrganic.w;
+    vec2 fp=guv*max(0.15,uGoboOrganic.y);
+    fp+=vec2(sin(sw*0.92+fp.y*1.45)*0.16+sin(sw*1.73-fp.x*0.8)*0.05,cos(sw*0.74+fp.x*1.25)*0.12);
+    float lf=_tsNoise(fp*2.1)*0.58+_tsNoise(fp*4.7+vec2(2.7,-1.9))*0.42;
+    float leafSoft=clamp(0.12+rayDist*max(0.0,uGoboOrganic.z)*0.85,0.08,0.34);
+    float dapple=smoothstep(0.45-leafSoft,0.58+leafSoft,lf);
+    mask*=mix(1.0,dapple,clamp(uGoboOrganic.x,0.0,1.0));
   }
   return mix(1.0,mask,str);
 }
@@ -867,6 +897,9 @@ void main(){
           uGoboType: su.uGoboType,
           uGoboParams: su.uGoboParams,
           uGoboOffset: su.uGoboOffset,
+          uGoboRefPlane: su.uGoboRefPlane || { value: new THREE.Vector4(0, 0, 0, 0) },
+          uGoboOrganic: su.uGoboOrganic || { value: new THREE.Vector4(0, 1.35, 0, 0.35) },
+          uTime: su.uTime || { value: 0 },
           uFogCol: su.uFogCol,
           uFogSunCol: su.uFogSunCol,
           uFogDensity: su.uFogDensity,
