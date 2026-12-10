@@ -10,7 +10,7 @@ A razor-sharp essay about the *wrong* subject—or one that only makes sense whe
 
 1. **Identity & Links**: exact project/brand name, casing, tagline, URL, repository, preprint/paper, or event date.
 2. **Delivery Mode (`standalone` vs. `keynote`), Audience & CTA**:
-   - **`standalone`**: viewers open the HTML/video directly without a live presenter. The opening MUST establish the real subject/event early, and the bare screen sequence MUST read clearly in 30 seconds without opening hidden `notes[]`.
+   - **`standalone`**: viewers open the HTML/video directly without a live presenter. Anchor the real subject/domain right away using a **subtle identity mark** (quiet corner header/stamp) and a **recognizable everyday artifact** — do **NOT** spoil your punchline, slogan, or event billboard in Scene 1 Beat 0 before the audience feels the tension. Keep the full bare screen sequence readable in 30 seconds without opening hidden `notes[]`.
    - **`keynote`**: a live speaker delivers `notes[]`; screen lines may stay more elliptical while `notes[]` hold caveats and pacing subtext.
 3. **Real Sources & Fact Boundary (Do-Not-Invent List)**: list sources actually read and facts verified, plus facts omitted or forbidden to invent (benchmarks, user counts, pricing, dates).
 
@@ -23,7 +23,8 @@ A razor-sharp essay about the *wrong* subject—or one that only makes sense whe
 1. **`But / Therefore` Causal Spine (Never `And Then` Brochures)**
    - Every scene after Scene 1 must exist to answer a tension, objection, or question left open by the immediately preceding scene.
    - Connect every pair of scenes in one word (`BUT`, `WHY`, `THEREFORE`, `MEANWHILE`, `UNTIL`, `SO`, `CALLBACK`). If the only honest link is `AND ALSO`, merge, re-order, or cut one scene.
-   - Include at least **one genuine turning point / complication** (a hidden cost, counter-example, failure mode, misconception, or unresolved human choice) — relentless single-note praise kills engagement within 30 seconds.
+   - **Physical Visual Handoff (`handoff`)**: causal words alone are not enough if five scenes jump across five unrelated 3D metaphors. For every scene cut (`Scene N → N+1`), specify a concrete **`handoff`** stating which physical object, crease, axis, beam, or frame element from the outgoing scene physically becomes the starting premise of the incoming scene (`<outgoing anchor> → <transition> → <incoming subject>`).
+   - Include at least **one genuine turning point / complication** (a hidden cost, counter-example, failure mode, misconception, or unresolved human choice) — pair it with a clear **tonal / polarity inversion** (avoid running 3+ consecutive scenes at identical luminance polarity) so the climax bites instead of flattening into praise.
 
 2. **Escalating Multi-Beat Proof Ladders (`3–4` Beats Where the Argument Lives)**
    - Break out of the monotonous `2-Beat` rut (`B0: object animates in` → `B1: camera pulls out + headline appears`).
@@ -32,6 +33,7 @@ A razor-sharp essay about the *wrong* subject—or one that only makes sense whe
      - **Contrast / Shift** (first unsettling comparison or real measurement)
      - **Scale-Break / Flip** (the assumption snaps — geometry overflows, collapses, splits, or reverses)
      - **Stillness / Knife Line** (minimal caption lands; hold quietly so the audience completes the thought)
+   - **Visual-First Delay & Sparse Breathing Beats**: `deck.js` natively supports per-beat `delay` and `hold` (`{ delay, dur, hold, page }`). After major scene transitions, give key opening beats a **`delay` of `0.8s–2.0s`** so space, lighting, and physics register *before* headlines enter, and let knife-line endings breathe (`hold: 5s–8s`). Across multi-scene decks (`≥ 4` scenes), include at least **one pure-visual (0-word) or razor-sparse (2–5 word) breathing beat** instead of firing a 2-line caption at `delay: 0` on every click.
    - Alternate scene length and beat `dur` boldly (sharp `0.6s–1.8s` punches contrasted with sustained `6s–14s` reveals). `verify` automatically renders all settled beats in `scene-*-evo.png` (2×2 for 1–4 beats, 3×2 for 5+ beats).
 
 3. **Proof-by-Seeing (Never Decorative Theme Metaphors)**
@@ -65,7 +67,9 @@ export const s02Scene = {
   enterWith: "cut-through",
   narrative: {
     role: "complication",       // setup | tension | mechanism | evidence | pivot | choice | callback
+    polarity: "dark",           // light | mid | dark (helps track tonal/luminance inversion across scenes)
     connector: "BUT",           // causal link from the previous scene (omit on Scene 1)
+    handoff: "Last surviving sheet slides into oblique morning light → oak worktable",
     question: "Why doesn't the obvious check catch it?",
     claim: "One concrete falsifiable claim this scene proves.",
     evidence: "Primary number, case, or geometric proof.",
@@ -87,14 +91,18 @@ Write **`decks/<name>/plan.md`** *before* creating any scene `.js` file, and get
 1. **Subject, Delivery Mode & Fact Boundary**: Entity/links · `standalone` or `keynote` · Audience & CTA · Core Thesis (with tension) · Planned Runtime · Verified Facts & Explicit Do-Not-Invent List.
 2. **Unifying Threads**: Recurring callback (`Setup` → `Payoff`), optional folio/page arc, and audio/silence arc (`null` where quiet holds land).
 3. **30-Second Bare Screen-Copy Read-Through (Standalone Test — Zero Visuals, Zero `notes[]`)**: Numbered list of `OPEN` / `↳ CONNECTOR` exact on-screen lines for the whole deck, readable straight down with zero images and zero hidden `notes[]`.
-4. **Scene-by-Scene Visual Concept Table & Spoken `notes[]`**: Compact table per scene listing `Beat`, `Folio`, `Medium / Polarity`, `Timing`, `Exact On-Screen Copy`, **One Physical/Optical Proof Mechanic (zero 3D text plaques)**, `Transition In`, `Spoken notes[] + (Silence/Performance Cues)`, and `Source / Fact Boundary`.
+4. **Scene-by-Scene Visual Concept Table & Spoken `notes[]`**: Compact table per scene listing `Beat`, `Folio`, `Medium / Polarity`, `Timing (delay + dur / hold)`, `Exact On-Screen Copy`, **One Physical/Optical Proof Mechanic (zero 3D text plaques)**, `Transition In & Physical Handoff`, `Spoken notes[] + (Silence/Performance Cues)`, and `Source / Fact Boundary`.
 
 ---
 
 ## 4. Blind Narrative Critic Rubric (Stage 1 & Stage 4 Gate)
 
-Run a **read-only `research` subagent** (zero `.js` files read) at:
-- **Stage 1 Gate** *(when complexity warrants)*: grade `decks/<name>/plan.md` (or legacy `brief.md` + `script.md`) *before* building Stage 2's hero scene.
+Run a **zero-context, read-only `research` subagent** (zero `.js` files read, no prior authoring rationale pasted in) at:
+- **Stage 1 Gate**: grade `decks/<name>/plan.md` (against verified `brief.md` if separate) *before* scaling into Stage 3 scenes. Require it to answer **4 bare-screen reader gut-check questions** before scoring:
+  1. *After the first 10 seconds, why do I want to keep clicking? (Real everyday tension shattered, or an upfront ad poster?)*
+  2. *If two middle scenes were shuffled without numbers, does the causal & physical handoff chain break immediately?*
+  3. *Which single beat makes me stop and rethink (an earned pivot or honest sting), rather than smooth single-note advocacy?*
+  4. *Does the closing moment bring back and transform the opening artifact, line, or folio?*
 - **Stage 4 Gate**: grade the exported `.superslide-verify/script-sheet.md` alongside `decks/<name>/plan.md` (or legacy `brief.md`) and the rendered screenshots/evos to verify factual integrity, visual-proof alignment, and bare-screen clarity survived production.
 
 ### Five Hard Auto-FAIL Narrative Vetoes (ANY single hit = `Verdict: FAIL`)

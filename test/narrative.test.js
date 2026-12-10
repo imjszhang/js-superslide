@@ -200,3 +200,45 @@ test("extractStaticDeckScript counts CanvasTexture calls and renderScriptSheetMa
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("analyzeDeckNarrative surfaces visual handoff, polarity streaks, callback absence, and visual-first delay advisories", () => {
+  const flatScenes = [
+    { id: "a", medium: "graphic", narrative: { role: "setup", polarity: "light" }, beats: [{ dur: 1.5, hold: 2 }, { dur: 2.0, hold: 2 }], notes: ["n1", "n2"] },
+    { id: "b", medium: "tactile", enterWith: "cut", narrative: { role: "mechanism", polarity: "light", connector: "SO" }, beats: [{ dur: 2.5, hold: 2 }, { dur: 3.0, hold: 2 }], notes: ["n3", "n4"] },
+    { id: "c", medium: "architectural", enterWith: "cut", narrative: { role: "evidence", polarity: "light", connector: "AND" }, beats: [{ dur: 2.0, hold: 2 }, { dur: 3.5, hold: 2 }], notes: ["n5", "n6"] },
+    { id: "d", medium: "world", enterWith: "cut", narrative: { role: "choice", polarity: "dark", connector: "SO" }, beats: [{ dur: 3.0, hold: 3 }, { dur: 5.0, hold: 4 }], notes: ["n7", "n8"] },
+  ];
+  const resFlat = analyzeDeckNarrative(flatScenes);
+  const infoCodes = new Set(resFlat.issues.filter((x) => x.level === "INFO").map((x) => x.code));
+  assert.ok(infoCodes.has("MISSING_CALLBACK"));
+  assert.ok(infoCodes.has("MISSING_HANDOFF"));
+  assert.ok(infoCodes.has("POLARITY_STREAK"));
+  assert.ok(infoCodes.has("NO_VISUAL_DELAY"));
+  assert.equal(resFlat.maxPolarityStreak, 3);
+  assert.equal(resFlat.delayedBeats, 0);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ss-handoff-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "scenes"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "scenes", "s01-open.js"),
+      `export const s01 = { id: "open", medium: "graphic", narrative: { role: "setup", polarity: "light", callback: "Plants PDF line" }, beats: [{ delay: 1.0, dur: 1.5, hold: 2.5, page: "PDF" }], notes: ["(Pause)"], create() { return {}; } };\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "scenes", "s02-drop.js"),
+      `export const s02 = { id: "drop", medium: "world", enterWith: "crease-tear", narrative: { role: "tension", polarity: "dark", connector: "BUT", handoff: "Torn PDF sheet multiplies into 1,792 archived sheets" }, beats: [{ delay: 1.2, dur: 3.0, hold: 3.0, page: "1,792" }], notes: ["Evidence"], create() { return {}; } };\n`,
+      "utf8"
+    );
+    const info = extractStaticDeckScript(tmp);
+    assert.equal(info.scenesMeta[0].narrative.polarity, "light");
+    assert.equal(info.scenesMeta[1].narrative.handoff, "Torn PDF sheet multiplies into 1,792 archived sheets");
+    assert.equal(info.narrative.delayedBeats, 2);
+    const md = renderScriptSheetMarkdown({ scenesMeta: info.scenesMeta, narrative: info.narrative });
+    assert.match(md, /\*\*Visual Handoff Chain\*\*: open ─\[crease-tear: Torn PDF sheet multiplies into 1,792 archived sheets\]→ drop/);
+    assert.match(md, /\*\*Polarity & Audio Arc\*\*: `open` \(graphic\/light\) → `drop` \(world\/dark\)/);
+    assert.match(md, /visual-first `delay > 0` on 2\/2 beats · callbacks: 1 · tension\/pivot scenes: 1/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

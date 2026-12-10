@@ -22,11 +22,20 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
   const beatCounts = [];
   const activeDurations = [];
   const folioArc = [];
+  const polarityArc = [];
+  const handoffChain = [];
+  const callbacks = [];
+  const pivots = [];
   let totalBeats = 0;
+  let delayedBeats = 0;
   let notedBeats = 0;
   let stageDirectionCount = 0;
   let declaredNarrativeScenes = 0;
   let missingTurnCount = 0;
+  let missingHandoffCount = 0;
+  let maxPolarityStreak = 0;
+  let curPolarityStreak = 0;
+  let prevPolarity = null;
   let estDurationSec = 0;
   let screenLineCount = 0;
 
@@ -34,22 +43,54 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
     const sc = scenesMeta[i];
     const beats = Array.isArray(sc.beats) ? sc.beats : [];
     const notes = Array.isArray(sc.notes) ? sc.notes : [];
+    const nv = sc.narrative && typeof sc.narrative === "object" ? sc.narrative : null;
     beatCounts.push(beats.length);
 
-    if (sc.narrative && typeof sc.narrative === "object") {
+    if (nv) {
       declaredNarrativeScenes++;
+      if (nv.callback) callbacks.push({ id: sc.id, text: nv.callback });
+      if (nv.role === "pivot" || nv.role === "complication" || nv.role === "tension") {
+        pivots.push({ id: sc.id, role: nv.role });
+      }
     }
-    if (i > 0 && declaredNarrativeScenes > 0) {
-      const turn = sc.narrative?.connector || sc.narrative?.turn || sc.narrative?.because;
-      if (!turn) missingTurnCount++;
+    const rawPol = sc.polarity || nv?.polarity || null;
+    const normPol = typeof rawPol === "string" && rawPol.trim() ? rawPol.trim().toLowerCase() : null;
+    polarityArc.push(normPol);
+    if (normPol) {
+      if (normPol === prevPolarity) curPolarityStreak++;
+      else {
+        prevPolarity = normPol;
+        curPolarityStreak = 1;
+      }
+      if (curPolarityStreak > maxPolarityStreak) maxPolarityStreak = curPolarityStreak;
+    } else {
+      prevPolarity = null;
+      curPolarityStreak = 0;
+    }
+
+    if (i > 0) {
+      const handoff = nv?.handoff || null;
+      handoffChain.push({
+        from: scenesMeta[i - 1].id,
+        to: sc.id,
+        enterWith: sc.enterWith || "fade",
+        handoff,
+      });
+      if (declaredNarrativeScenes > 0) {
+        const turn = nv?.connector || nv?.turn || nv?.because;
+        if (!turn) missingTurnCount++;
+        if (!handoff) missingHandoffCount++;
+      }
     }
 
     for (let b = 0; b < beats.length; b++) {
       const beat = beats[b] || {};
       totalBeats++;
+      const delay = Number(beat.delay || 0);
+      if (delay > 0) delayedBeats++;
       const dur = Number(beat.dur || 0);
       if (dur > 0) activeDurations.push(dur);
-      estDurationSec += Number(beat.delay || 0) + dur + Number(beat.hold ?? 2);
+      estDurationSec += delay + dur + Number(beat.hold ?? 2);
       const pageVal = beat.page ?? `${i + 1}`;
       folioArc.push(String(pageVal));
       const note = typeof notes[b] === "string" ? notes[b].trim() : "";
@@ -129,11 +170,46 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
     });
   }
 
+  if (scenesMeta.length >= 4 && declaredNarrativeScenes > 0 && callbacks.length === 0) {
+    issues.push({
+      level: "INFO",
+      code: "MISSING_CALLBACK",
+      detail:
+        "No scene declares `narrative.callback` — consider returning an opening object, line, or folio transformed in the closing act.",
+    });
+  }
+
+  if (scenesMeta.length >= 4 && declaredNarrativeScenes > 0 && missingHandoffCount > 0) {
+    issues.push({
+      level: "INFO",
+      code: "MISSING_HANDOFF",
+      detail: `${missingHandoffCount} transition(s) omit \`narrative.handoff\` specifying which physical anchor carries from the outgoing scene into the incoming opening.`,
+    });
+  }
+
+  if (scenesMeta.length >= 4 && maxPolarityStreak >= 3) {
+    issues.push({
+      level: "INFO",
+      code: "POLARITY_STREAK",
+      detail: `${maxPolarityStreak} consecutive scenes share the same declared \`polarity\` (${polarityArc.map((p) => p || "?").join(" → ")}) — consider a tonal inversion before the climax or finale.`,
+    });
+  }
+
+  if (scenesMeta.length >= 4 && totalBeats >= 8 && delayedBeats === 0) {
+    issues.push({
+      level: "INFO",
+      code: "NO_VISUAL_DELAY",
+      detail:
+        "All beats use `delay: 0` — `deck.js` natively supports visual-first `beat.delay` (e.g. 0.8–2.0s after transitions) so space and light register before copy lands.",
+    });
+  }
+
   const warnCount = issues.filter((x) => x.level === "WARN").length;
   return {
     status: warnCount > 0 ? "WARN" : "PASS",
     sceneCount: scenesMeta.length,
     totalBeats,
+    delayedBeats,
     estDurationSec: Number(estDurationSec.toFixed(1)),
     beatCounts,
     beatCountSpread,
@@ -146,6 +222,11 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
     screenLineCount,
     folioMechanical,
     folioArc,
+    polarityArc,
+    maxPolarityStreak,
+    handoffChain,
+    callbacks,
+    pivots,
     declaredNarrativeScenes,
     silentScenes: scoreSummary?.silentScenes || [],
     warnings: issues.filter((x) => x.level === "WARN").map((x) => `[${x.code}] ${x.detail}`),
@@ -238,6 +319,31 @@ export function renderScriptSheetMarkdown({
   lines.push(
     `- **Folio / Page Arc**${nav.folioMechanical ? " *(sequential)*" : " *(custom)*"}: \`${formatFolioPreview(nav.folioArc)}\``
   );
+  if (scenesMeta.length >= 2) {
+    const handoffParts = [scenesMeta[0].id];
+    for (const h of nav.handoffChain || []) {
+      const label = h.handoff ? `${h.enterWith}: ${h.handoff}` : h.enterWith;
+      handoffParts.push(`─[${label}]→ ${h.to}`);
+    }
+    lines.push(`- **Visual Handoff Chain**: ${handoffParts.join(" ")}`);
+  }
+  if (scenesMeta.length) {
+    const polAudioParts = scenesMeta.map((sc, idx) => {
+      const med = sc.medium || "?";
+      const pol = nav.polarityArc?.[idx] || sc.polarity || sc.narrative?.polarity || "?";
+      const cueInfo = scoreSummary?.sceneCueMap?.[sc.id];
+      const aud = !scoreSummary?.hasScore
+        ? null
+        : cueInfo === null
+          ? "silence"
+          : cueInfo || "default";
+      return `\`${sc.id}\` (${aud ? `${med}/${pol}/${aud}` : `${med}/${pol}`})`;
+    });
+    lines.push(`- **Polarity & Audio Arc**: ${polAudioParts.join(" → ")}`);
+  }
+  lines.push(
+    `- **Breathing & Threads**: visual-first \`delay > 0\` on ${nav.delayedBeats ?? 0}/${nav.totalBeats} beats · callbacks: ${(nav.callbacks || []).length} · tension/pivot scenes: ${(nav.pivots || []).length}`
+  );
   if (scoreSummary?.hasScore) {
     const silentLabel = scoreSummary.silentScenes.length
       ? scoreSummary.silentScenes.join(", ")
@@ -275,6 +381,8 @@ export function renderScriptSheetMarkdown({
     const notes = Array.isArray(sc.notes) ? sc.notes : [];
     const nv = sc.narrative && typeof sc.narrative === "object" ? sc.narrative : null;
     const med = sc.medium ? ` · medium=\`${sc.medium}\`` : "";
+    const polVal = sc.polarity || nv?.polarity;
+    const polTag = polVal ? ` · polarity=\`${polVal}\`` : "";
     const cueInfo = scoreSummary?.sceneCueMap?.[sc.id];
     const audioTag =
       cueInfo === undefined ? "" : cueInfo === null ? " · audio=`silence`" : ` · audio=\`${cueInfo}\``;
@@ -284,12 +392,13 @@ export function renderScriptSheetMarkdown({
       `### Scene ${String(i + 1).padStart(2, "0")} · \`${sc.id}\` — ${sc.title || sc.id}`
     );
     lines.push(
-      `_enter=\`${sc.enterWith || "fade"}\`${med} · beats=${beats.length}${audioTag}_`
+      `_enter=\`${sc.enterWith || "fade"}\`${med}${polTag} · beats=${beats.length}${audioTag}_`
     );
     if (nv) {
       const metaBits = [
         nv.role && `role: ${nv.role}`,
         (nv.connector || nv.turn) && `turn: ${nv.connector || nv.turn}`,
+        nv.handoff && `handoff: ${nv.handoff}`,
         nv.question && `question: ${nv.question}`,
         nv.claim && `claim: ${nv.claim}`,
         nv.evidence && `evidence: ${nv.evidence}`,
@@ -535,7 +644,7 @@ function parseSceneFileStatic(filePath) {
   const navBlock = parsePropObjectBlock(src, "narrative");
   if (navBlock) {
     narrative = {};
-    for (const k of ["role", "connector", "turn", "because", "question", "claim", "evidence", "source", "callback"]) {
+    for (const k of ["role", "polarity", "connector", "turn", "because", "handoff", "question", "claim", "evidence", "source", "callback"]) {
       const v = parsePropString(navBlock, k);
       if (v !== null) narrative[k] = v;
     }

@@ -2,7 +2,7 @@
  * Restrained silence-and-tension acoustic architecture for
  * AIPOCH Open-Science Sprint 2026 (96 BPM, sparse C-minor -> Eb-major resolve).
  *
- * - S01 `invitation`: explicit dead silence (`null`).
+ * - S01 `request`: explicit dead silence (`null`).
  * - S02 `vanishing`: explicit dead silence (`null`) — dry clicks & tension hum only.
  * - S03 `capsule`: crisp dry interlocking clockwork pulse as `.science` locks together.
  * - S04 `honesty`: stripped dry calibration ticks (zero salesmanship over benchmarks).
@@ -21,7 +21,7 @@ export const SCORE = {
   bpm: 96,
   defaultCue: null,
   map: {
-    invitation: null,
+    request: null,
     vanishing: null,
     capsule: "pulseLock",
     honesty: "dryTick",
@@ -40,10 +40,15 @@ export const SCORE = {
       }
     },
 
-    dryTick(m, bar, t, b) {
-      m.hat(t, 0.025, 0.018);
+    dryTick(m, bar, t, b, ctx) {
+      // S04 B1 (`7.8s–10.8s` at 96 BPM -> bar 3 = `7.5s–10.0s`, beat 0 of bar 4 = `10.0s`): dead silence across shutter slam
+      const localBar = ctx?.localBar ?? bar;
+      if (localBar === 3) return;
+      if (localBar !== 4) {
+        m.hat(t, 0.025, 0.018);
+      }
       m.hat(t + b * 2, 0.02, 0.015);
-      if (bar % 2 === 0) {
+      if (localBar % 2 === 0 && localBar !== 4) {
         m.sub(t, 36, b * 1.1, 0.085);
         m.pluck(t + b, 60, 0.16, 0.048, 1100);
       } else {

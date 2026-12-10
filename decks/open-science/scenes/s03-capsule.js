@@ -423,18 +423,29 @@ export const s03Capsule = {
   id: "capsule",
   title: ".science 实重封装与 Fork",
   medium: "tactile",
+  enterWith: "dawn-beam",
   hud: { color: "auto", font: "monoMed", alpha: 0.72 },
+  narrative: {
+    role: "mechanism",
+    polarity: "mid",
+    connector: "THEREFORE",
+    handoff: "Scene 02 暗库中最后 1 份被晨光照亮的幸存纸片，平滑落上暖日光橡木研究长桌",
+    question: "怎样把研究过程本身打包成一份别人打得开、却带不走密钥的可移交对象？",
+    claim: "AIPOCH Open-Science（本地优先 AI 工作台）把代码、数据、执行与溯源压进单个 .science 包，支持免登录只读验真与一键 Fork 继续跑。",
+    evidence: "v1.4.3 / Apache-2.0 / 5,041 Stars / 538 Forks；只读边界隔离模型、API Key 与外部凭证；可写 Fork 副本保留原件不动。",
+    source: "github.com/aipoch/open-science (v1.4.3, 2026-12-09) · Ouyang et al. (2026) arXiv:2610.17110 · Zenodo 10.5281/zenodo.22252246",
+  },
   beats: [
-    { dur: 2.6, hold: 3.0, page: "03" },
-    { dur: 3.6, hold: 5.0, page: ".SCIENCE" },
-    { dur: 3.8, hold: 5.8, page: "READ-ONLY" },
-    { dur: 3.4, hold: 9.6, page: "FORK" },
+    { delay: 0.9, dur: 2.6, hold: 2.2, page: "PACK" },
+    { delay: 0.0, dur: 3.6, hold: 5.0, page: ".SCIENCE" },
+    { delay: 0.0, dur: 3.8, hold: 5.8, page: "READ-ONLY" },
+    { delay: 0.0, dur: 3.4, hold: 10.4, page: "FORK" },
   ],
   notes: [
-    "这就是本地优先的 AIPOCH Open-Science（Apache-2.0 · 5,041 Stars）：研究过程不该散落在截图与失联邮箱里。",
-    "代码、数据快照与对话分支顺次对齐，压进一份带完整 Provenance 溯源的 .science 研究包。",
-    "跨过只读边界时，14 枚本地密钥令牌被物理拦下并跌落在发送方桌面——他人可逐行验真，带不走任何凭证。",
-    "想接着往下做时，一键 Fork 出旁侧可写副本，打开玻璃压盖接入自己的数据继续跑，原只读记录原封不动。",
+    "开源、本地优先（v1.4.3，5,041 Stars），不是再造聊天框，而是定义一份可移交的研究契约。",
+    "把对话分支、文件版本、Python 与 R 执行记录和溯源证据，封成单个文件。",
+    "免登录只读追溯；导入绝不复制模型、API Key 或外部凭证，也不授予执行权。（令牌为视觉示意。）",
+    "想接着验证时，Fork 出可写副本，接上自己的模型与算力；原记录纹丝不动，也不会静默放行挂起操作。",
   ],
 
   create(ctx) {
@@ -1011,12 +1022,12 @@ export const s03Capsule = {
     const inkColor = "#f5f0e6";
     const metaColor = "#d9d0c0";
 
-    const b0Head = ov.add(ctx.text("所以我们开源了\nAIPOCH Open-Science。", {
-      x: 100, y: 80, size: 68, font: "cjkBold", color: inkColor,
-      align: "left", valign: "top", leading: 1.16,
+    const b0Head = ov.add(ctx.text("所以我们开源了 AI 工作台\nAIPOCH Open-Science。", {
+      x: 100, y: 80, size: 58, font: "cjkBold", color: inkColor,
+      align: "left", valign: "top", leading: 1.18,
     }));
-    const b0Meta = ov.add(ctx.text("Apache-2.0 · 5,041 Stars · 本地优先", {
-      x: 102, y: 256, size: 22, font: "monoMed", color: metaColor,
+    const b0Meta = ov.add(ctx.text("Apache-2.0 · 本地优先 · 2026.12", {
+      x: 102, y: 234, size: 22, font: "monoMed", color: metaColor,
       align: "left", valign: "top", tracking: 0.04,
     }));
 
@@ -1030,9 +1041,9 @@ export const s03Capsule = {
       align: "left", valign: "top", leading: 1.16,
     }));
 
-    const b3Head = ov.add(ctx.text("一键 Fork，\n换你的数据继续跑。", {
-      x: 100, y: 80, size: 68, font: "cjkBold", color: inkColor,
-      align: "left", valign: "top", leading: 1.16,
+    const b3Head = ov.add(ctx.text("Fork 出可写副本，\n接上你的数据与模型继续跑。", {
+      x: 100, y: 80, size: 58, font: "cjkBold", color: inkColor,
+      align: "left", valign: "top", leading: 1.18,
     }));
 
     // Interactive pointer state for B3 Fork separation, lid angle & live rack-focus
@@ -1350,7 +1361,7 @@ export const s03Capsule = {
         shaftCol.copy(curSun);
 
         // Ultra-clean editorial single headlines on the left plaster wall
-        const s0 = beatSpan(s, 0, 1, 0.72, 0.40);
+        const s0 = beatSpan(s, 0, 1, 0.72, 0.40, 0.90);
         showHeadline(b0Head, s0);
         b0Meta.show(s0.v > 0.002 ? clamp((s0.enter - 0.25) / 0.75, 0, 1) : 0, { q: s0.exit, style: crispFade(10) });
         showHeadline(b1Head, beatSpan(s, 1, 2, 0.72, 0.40));
