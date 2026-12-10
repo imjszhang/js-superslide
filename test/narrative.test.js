@@ -12,6 +12,7 @@ import {
   renderScriptSheetMarkdown,
   extractStaticDeckScript,
 } from "../cli/script-sheet.js";
+import { renderPlanTemplate, scaffoldNewDeck } from "../cli/superslide.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -238,6 +239,83 @@ test("analyzeDeckNarrative surfaces visual handoff, polarity streaks, callback a
     assert.match(md, /\*\*Visual Handoff Chain\*\*: open ─\[crease-tear: Torn PDF sheet multiplies into 1,792 archived sheets\]→ drop/);
     assert.match(md, /\*\*Polarity & Audio Arc\*\*: `open` \(graphic\/light\) → `drop` \(world\/dark\)/);
     assert.match(md, /visual-first `delay > 0` on 2\/2 beats · callbacks: 1 · tension\/pivot scenes: 1/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("analyzeDeckNarrative and static extractor support genre-neutral continuity and proof primitives", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ss-neutral-prim-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "scenes"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "scenes", "s01-alert.js"),
+      `export const s01 = { id: "alert", medium: "graphic", narrative: { role: "setup", polarity: "dark", proof: "primary-artifact", callback: "02:14 UTC spike" }, beats: [{ dur: 1.2, hold: 1.5, page: "02:11" }], notes: ["(Crisp entry.)"], create() { return {}; } };\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "scenes", "s02-trace.js"),
+      `export const s02 = { id: "trace", medium: "world", enterWith: "axis-cut", narrative: { role: "complication", polarity: "mid", connector: "WHY", continuity: "axis", proof: "mechanism-test", handoff: "UTC axis persists into BGP graph" }, beats: [{ dur: 2.0, hold: 2.0, page: "02:14" }], notes: ["Root trigger."], create() { return {}; } };\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "scenes", "s03-zoom.js"),
+      `export const s03 = { id: "zoom", medium: "architectural", enterWith: "lens-in", narrative: { role: "pivot", polarity: "dark", connector: "BUT", continuity: "portal", proof: "juxtaposition-cut" }, beats: [{ dur: 1.8, hold: 1.8, page: "02:19" }], notes: ["Canary skipped."], create() { return {}; } };\n`,
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "scenes", "s04-close.js"),
+      `export const s04 = { id: "close", medium: "graphic", enterWith: "sweep", narrative: { role: "callback", polarity: "light", connector: "SO", continuity: "rhyme", proof: "interactive-probe" }, beats: [{ dur: 2.4, hold: 2.5, page: "02:58" }], notes: ["Hard guard."], create() { return {}; } };\n`,
+      "utf8"
+    );
+    const info = extractStaticDeckScript(tmp);
+    assert.equal(info.scenesMeta[1].narrative.continuity, "axis");
+    assert.equal(info.scenesMeta[1].narrative.proof, "mechanism-test");
+    assert.deepEqual(info.narrative.continuityModes, ["axis", "portal", "rhyme"]);
+    assert.ok(!info.narrative.issues.some((x) => x.code === "MISSING_HANDOFF"));
+    const md = renderScriptSheetMarkdown({ scenesMeta: info.scenesMeta, narrative: info.narrative });
+    assert.match(md, /alert ─\[axis-cut \(axis\): UTC axis persists into BGP graph\]→ trace ─\[lens-in \(portal\)\]→ zoom ─\[sweep \(rhyme\)\]→ close/);
+    assert.match(md, /continuity: axis, portal, rhyme/);
+    assert.match(md, /proof: mechanism-test/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("renderPlanTemplate and scaffoldNewDeck generate decoupled Layer 1A / 1B Stage 1 plan.md without premature engine specs", () => {
+  const plan = renderPlanTemplate("demo-talk");
+  assert.match(plan, /# demo-talk — Stage 1 Plan \(`decks\/demo-talk\/plan\.md`\)/);
+  assert.match(plan, /Layer 1A/);
+  assert.match(plan, /Layer 1B/);
+  assert.match(plan, /Do-Not-Invent/);
+  assert.match(plan, /30-Second Bare Screen-Copy Read-Through/);
+  assert.match(plan, /Causal & Information Spine Table/);
+  assert.match(plan, /Proof Grammar/);
+  assert.match(plan, /Lookdev Discovery Right/);
+  assert.match(plan, /Recommendation & Stage 1 Sign-Off/);
+  assert.doesNotMatch(
+    plan,
+    /ibl:|CanvasTexture|surface-peel|FocusMarker|InstancedMesh|stage\.volumetrics/i
+  );
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ss-new-deck-"));
+  try {
+    scaffoldNewDeck("demo-talk", { decksDir: tmp });
+    const deckDir = path.join(tmp, "demo-talk");
+    const planOnDisk = fs.readFileSync(path.join(deckDir, "plan.md"), "utf8");
+    assert.equal(planOnDisk, plan);
+
+    const info = extractStaticDeckScript(deckDir);
+    const md = renderScriptSheetMarkdown({
+      title: info.title,
+      deckDir: info.deckDir,
+      sourceMode: "static",
+      scenesMeta: info.scenesMeta,
+      narrative: info.narrative,
+      scoreSummary: info.scoreSummary,
+      canvasTextureCount: info.canvasTextureCount,
+    });
+    assert.match(md, /\*\*Planning Doc\*\*: `plan\.md` \(found\)/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

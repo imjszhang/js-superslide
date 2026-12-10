@@ -17,6 +17,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildSingleFileHtml, loadDeckConfig, REPO_ROOT } from "./bundle.js";
 import { buildDeckFontSubsets, extractDeckCharacters, detectSubsetBackend } from "./font-subset.js";
 import { startDevServer } from "./dev-server.js";
@@ -83,8 +84,103 @@ Usage:
 `);
 }
 
-function scaffoldNewDeck(name) {
-  const dir = path.join(REPO_ROOT, "decks", name);
+export function renderPlanTemplate(name) {
+  return `# ${name} — Stage 1 Plan (\`decks/${name}/plan.md\`)
+
+> **Stage 1 Scope:** Lock facts, causal logic, and bare screen-copy intent in **Layer 1A** while keeping **Layer 1B** as divergent visual hypotheses. Write zero scene or shader code until sign-off and the Blind Narrative Critic gate pass.
+
+---
+
+## Layer 1A · Hard Narrative & Truth Contract *(Locked after Stage 1 sign-off)*
+
+### 1. Brief, Delivery Mode & Truth Boundary
+
+- **Identity & Links:** <!-- Exact project/brand/topic name, casing, tagline, URL, repo, paper, or event date -->
+- **Delivery Mode:** \`standalone\` | \`keynote\` <!-- standalone: bare 30s screen copy must stand alone; keynote: live speaker voices nuance in notes[] -->
+- **Audience & Desired Shift / CTA:** <!-- Who watches, what belief/action should change -->
+- **Tension Pattern(s):** \`expectation-vs-reality\` | \`scale-or-mechanism-reveal\` | \`mystery-to-root-cause\` | \`constraint-tradeoff-choice\` | \`thesis-counterexample-synthesis\`
+- **Target Runtime Band & Scale:** <!-- ~60–90 s → 3–4 scenes / 8–12 beats · ~2–3 min → 4–6 scenes / 13–22 beats · ~3–5 min → 6–8 scenes / 20–30 beats -->
+
+#### Verified Facts & Sources
+- <!-- Source-verified facts, exact figures, measurement conditions, and dates -->
+
+#### Explicit Do-Not-Invent List
+- <!-- Forbidden claims, unverified comparative benchmarks, fabricated counts/dates/pricing, or synthetic demo boundaries -->
+
+---
+
+### 2. Cohesive Threads *(World-Agnostic)*
+
+- **Setup → Payoff Anchor(s):** <!-- Early question, anomaly, metric/axis, or motif revisited and transformed in the final scene -->
+- **Optional Corner Folio Arc:** <!-- State/ratio/time marker progression (or omit if sequential) -->
+- **Acoustic Energy Arc:** <!-- High-level contrast only: drive / drop / silence / release — no synth code -->
+
+---
+
+### 3. 30-Second Bare Screen-Copy Read-Through *(Zero Visuals, Zero \`notes[]\`)*
+
+1. **OPEN · \`s01-open\`**
+   - <!-- Draft bare screen line(s) establishing tension or anomaly without upfront billboard slogans -->
+2. **↳ BUT / WHY / THEREFORE · \`s02-turn\`**
+   - <!-- Causal escalation answering or complicating Scene 1 -->
+3. **↳ SO · \`s03-close\`**
+   - <!-- Resolution, tradeoff synthesis, or earned payoff + CTA -->
+
+---
+
+### 4. Causal & Information Spine Table
+
+> **Hard Prohibition inside Layer 1A:** Do **not** include engine APIs, GLSL/shader names, lighting/mesh coordinates, concrete prop dimensions, or \`0.1s\` micro-timing schedules.
+
+| Scene ID | Connector | Role | Core Claim / Open Question | Proof Grammar | Beat Count & Pacing Roles | Draft Screen Lines *(intent + copy budget ≤ 25 CJK / ≤ 15 words per beat)* | \`notes[]\` Direction & Source / Caveat |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| \`s01-open\` | — *(OPEN)* | \`tension\` | **Claim:** ... **Opens:** ... | \`primary-artifact\` | **2–3 beats:** \`punch → turn\` | <!-- Draft copy budget --> | <!-- Non-redundant VO + source/caveat --> |
+| \`s02-turn\` | \`BUT\` | \`mechanism\` | **Claim:** ... **Opens:** ... | \`mechanism-test\` | **3–4 beats:** \`unfold → turn → hold\` | <!-- Draft copy budget --> | <!-- Non-redundant VO + source/caveat --> |
+| \`s03-close\` | \`SO\` | \`callback\` | **Claim:** ... | \`juxtaposition-cut\` | **2–3 beats:** \`punch → breath → hold\` | <!-- Draft copy budget --> | <!-- Non-redundant VO + source/caveat --> |
+
+<!-- Valid Proof Grammars: scale-shift | mechanism-test | juxtaposition-cut | interactive-probe | primary-artifact -->
+<!-- Valid Pacing Roles: punch | unfold | turn | breath | hold -->
+
+---
+
+## Layer 1B · Visual Direction Space *(Soft Hypotheses — 2–3 Distinct Concept Cards)*
+
+> **Lookdev Discovery Right:** Only **Layer 1A** locks at Stage 1 sign-off. The selected Layer 1B direction is a **starting compass, not a binding blueprint** — during Stage 2 (Hero Slice) and Stage 3 (Remaining Scenes), concrete visual objects, staging layouts, continuity carriers, and exact timings may be upgraded or replaced whenever real GPU renders reveal a sharper solution, provided Layer 1A's facts, causal spine, proof logic, and delivery legibility stay intact (sync a brief revision note back to \`plan.md\`).
+
+### Direction A · *Working Title*
+- **Territory, \`medium\` Blend & Polarity Arc:** <!-- Distinct material/aesthetic territory (avoid repeating clichés across cards); medium blend from graphic / tactile / architectural / world; e.g., dark → dark → light -->
+- **Primary Continuity Primitive (\`axis\` | \`portal\` | \`rhyme\` | \`object\`):** <!-- One sentence describing the overarching cross-scene seam grammar; defer cut-by-cut transition scripts until Stage 2–3 -->
+- **Per-Scene One-Line Proof Twists:**
+  - \`s01-open\`: <!-- Metaphor/staging surprise only — zero APIs, shaders, or sub-second timings -->
+  - \`s02-turn\`: <!-- ... -->
+  - \`s03-close\`: <!-- ... -->
+- **Optional Signature Interaction:** <!-- 1 line (or None) -->
+- **Main Creative Risk:** <!-- 1 line -->
+
+### Direction B · *Working Title*
+- **Territory, \`medium\` Blend & Polarity Arc:** <!-- Distinct territory, different opening polarity (at least one direction opens dark or mid) and non-mechanical polarity shape -->
+- **Primary Continuity Primitive (\`axis\` | \`portal\` | \`rhyme\` | \`object\`):** <!-- Different continuity primitive from Direction A in one sentence -->
+- **Per-Scene One-Line Proof Twists:**
+  - \`s01-open\`: <!-- ... -->
+  - \`s02-turn\`: <!-- ... -->
+  - \`s03-close\`: <!-- ... -->
+- **Optional Signature Interaction:** <!-- 1 line (or None) -->
+- **Main Creative Risk:** <!-- 1 line -->
+
+<!-- Optional Direction C · *Working Title*: add a third genuinely distinct territory card using the same 4-item format when helpful. -->
+
+---
+
+### Recommendation & Stage 1 Sign-Off
+
+<!-- 2-sentence recommendation naming which direction (or hybrid) best fits the brief's energy and audience, plus the candidate Stage 2 Hero Scene. -->
+
+**Ready for your sign-off:** Confirm **Layer 1A** and choose a direction (or hybrid) from **Layer 1B**, then run the zero-context **Blind Narrative Critic** gate (\`0/5\` vetoes, mean \`≥ 8.2\`, min \`≥ 8.0\`, 4 bare-screen gut-checks) before building the Stage 2 Hero Scene.
+`;
+}
+
+export function scaffoldNewDeck(name, { decksDir = path.join(REPO_ROOT, "decks") } = {}) {
+  const dir = path.join(decksDir, name);
   if (fs.existsSync(dir)) {
     throw new Error(`Deck directory already exists: ${dir}`);
   }
@@ -97,33 +193,11 @@ function scaffoldNewDeck(name) {
   title: ${JSON.stringify(name)},
   entry: "index.js",
   inlineFonts: true,
-};\n`
-  );
-
-  fs.writeFileSync(
-    path.join(dir, "plan.md"),
-    `# Plan — ${name} (Stage 1)
-
-## 1. Subject & Delivery Mode
-- **Entity / Sources**: (URL, repo, paper, event date, official brand assets — never invent specs or counts)
-- **Audience & CTA**: (Who watches, what action should follow)
-- **Delivery Mode**: \`standalone\` | \`keynote\`
-
-## 2. Fact Boundary (Do-Not-Invent List)
-- Verified facts: ...
-- Explicit omissions / caveats: ...
-
-## 3. 30-Second Bare Screen-Copy Read-Through (No Visuals, No \`notes[]\`)
-1. **OPEN** \`cover\`: "..."
-2. **-> BUT / THEREFORE** \`stage\`: "..."
-
-## 4. Scene Visual Concept Table (Cinema v2.5 · Zero 3D Text Plaques)
-| # | Id | Medium / Polarity | Beats | Physical / Optical Proof Mechanic (0 \`CanvasTexture\` plaques) | Transition In | Spoken \`notes[]\` + Silence Cue |
-|---|---|---|---|---|---|---|
-| 1 | \`cover\` | \`world\` / \`dark\` | 2 | Custom GLSL optical horizon field (\`ibl: "none"\`) | \`fade\` | ... |
-| 2 | \`stage\` | \`architectural\` / \`light\` | 3 | Raking directional cast shadow monolith + FocusMarker | \`surface-peel\` | ... |
+};
 `
   );
+
+  fs.writeFileSync(path.join(dir, "plan.md"), renderPlanTemplate(name));
 
   fs.writeFileSync(
     path.join(dir, "transitions.js"),
@@ -722,11 +796,17 @@ async function main() {
   throw new Error(`Unknown command: ${cmd}`);
 }
 
-main()
-  .then(() => {
-    if (cmd !== "dev") process.exit(process.exitCode || 0);
-  })
-  .catch((err) => {
-    console.error(err.stack || err.message || err);
-    process.exit(1);
-  });
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  main()
+    .then(() => {
+      if (cmd !== "dev") process.exit(process.exitCode || 0);
+    })
+    .catch((err) => {
+      console.error(err.stack || err.message || err);
+      process.exit(1);
+    });
+}

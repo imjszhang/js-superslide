@@ -24,6 +24,7 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
   const folioArc = [];
   const polarityArc = [];
   const handoffChain = [];
+  const continuityModes = new Set();
   const callbacks = [];
   const pivots = [];
   let totalBeats = 0;
@@ -70,16 +71,22 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
 
     if (i > 0) {
       const handoff = nv?.handoff || null;
+      const continuity =
+        typeof nv?.continuity === "string" && nv.continuity.trim()
+          ? nv.continuity.trim().toLowerCase()
+          : null;
+      if (continuity) continuityModes.add(continuity);
       handoffChain.push({
         from: scenesMeta[i - 1].id,
         to: sc.id,
         enterWith: sc.enterWith || "fade",
+        continuity,
         handoff,
       });
       if (declaredNarrativeScenes > 0) {
         const turn = nv?.connector || nv?.turn || nv?.because;
         if (!turn) missingTurnCount++;
-        if (!handoff) missingHandoffCount++;
+        if (!handoff && !continuity) missingHandoffCount++;
       }
     }
 
@@ -166,7 +173,7 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
       level: "INFO",
       code: "NO_SILENT_CUE",
       detail:
-        'Score plays continuously across every scene (no `null` / `"silence"` entry in `score.map`) — consider intentional silence on opening, pivot, or closing holds.',
+        'Score plays continuously across every scene (no `null` / `"silence"` entry in `score.map`) — optional: use a stripped drop or intentional silence if the genre benefits from acoustic contrast.',
     });
   }
 
@@ -175,7 +182,7 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
       level: "INFO",
       code: "MISSING_CALLBACK",
       detail:
-        "No scene declares `narrative.callback` — consider returning an opening object, line, or folio transformed in the closing act.",
+        "No scene declares `narrative.callback` — optional: revisit or transform an opening question, axis, metric, object, rhyme, or folio in the closing act.",
     });
   }
 
@@ -183,7 +190,7 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
     issues.push({
       level: "INFO",
       code: "MISSING_HANDOFF",
-      detail: `${missingHandoffCount} transition(s) omit \`narrative.handoff\` specifying which physical anchor carries from the outgoing scene into the incoming opening.`,
+      detail: `${missingHandoffCount} transition(s) omit \`narrative.continuity\` (\`object | axis | portal | rhyme\`) and \`narrative.handoff\` describing how adjacent scenes link visually.`,
     });
   }
 
@@ -191,7 +198,7 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
     issues.push({
       level: "INFO",
       code: "POLARITY_STREAK",
-      detail: `${maxPolarityStreak} consecutive scenes share the same declared \`polarity\` (${polarityArc.map((p) => p || "?").join(" → ")}) — consider a tonal inversion before the climax or finale.`,
+      detail: `${maxPolarityStreak} consecutive scenes share the same declared \`polarity\` (${polarityArc.map((p) => p || "?").join(" → ")}) — consider a tonal or density contrast shift if unintentional.`,
     });
   }
 
@@ -200,7 +207,7 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
       level: "INFO",
       code: "NO_VISUAL_DELAY",
       detail:
-        "All beats use `delay: 0` — `deck.js` natively supports visual-first `beat.delay` (e.g. 0.8–2.0s after transitions) so space and light register before copy lands.",
+        "All beats use `delay: 0` — optional: `deck.js` supports native `beat.delay` when visual-first breathing serves the scene's energy (fine to omit in brisk keynote runs).",
     });
   }
 
@@ -225,6 +232,7 @@ export function analyzeDeckNarrative(scenesMeta = [], { scoreSummary = null } = 
     polarityArc,
     maxPolarityStreak,
     handoffChain,
+    continuityModes: [...continuityModes],
     callbacks,
     pivots,
     declaredNarrativeScenes,
@@ -322,7 +330,8 @@ export function renderScriptSheetMarkdown({
   if (scenesMeta.length >= 2) {
     const handoffParts = [scenesMeta[0].id];
     for (const h of nav.handoffChain || []) {
-      const label = h.handoff ? `${h.enterWith}: ${h.handoff}` : h.enterWith;
+      const head = h.continuity ? `${h.enterWith} (${h.continuity})` : h.enterWith;
+      const label = h.handoff ? `${head}: ${h.handoff}` : head;
       handoffParts.push(`─[${label}]→ ${h.to}`);
     }
     lines.push(`- **Visual Handoff Chain**: ${handoffParts.join(" ")}`);
@@ -341,8 +350,12 @@ export function renderScriptSheetMarkdown({
     });
     lines.push(`- **Polarity & Audio Arc**: ${polAudioParts.join(" → ")}`);
   }
+  const contSummary =
+    Array.isArray(nav.continuityModes) && nav.continuityModes.length
+      ? ` · continuity: ${nav.continuityModes.join(", ")}`
+      : "";
   lines.push(
-    `- **Breathing & Threads**: visual-first \`delay > 0\` on ${nav.delayedBeats ?? 0}/${nav.totalBeats} beats · callbacks: ${(nav.callbacks || []).length} · tension/pivot scenes: ${(nav.pivots || []).length}`
+    `- **Breathing & Threads**: visual-first \`delay > 0\` on ${nav.delayedBeats ?? 0}/${nav.totalBeats} beats · callbacks: ${(nav.callbacks || []).length} · tension/pivot scenes: ${(nav.pivots || []).length}${contSummary}`
   );
   if (scoreSummary?.hasScore) {
     const silentLabel = scoreSummary.silentScenes.length
@@ -398,6 +411,8 @@ export function renderScriptSheetMarkdown({
       const metaBits = [
         nv.role && `role: ${nv.role}`,
         (nv.connector || nv.turn) && `turn: ${nv.connector || nv.turn}`,
+        nv.continuity && `continuity: ${nv.continuity}`,
+        nv.proof && `proof: ${nv.proof}`,
         nv.handoff && `handoff: ${nv.handoff}`,
         nv.question && `question: ${nv.question}`,
         nv.claim && `claim: ${nv.claim}`,
@@ -644,7 +659,7 @@ function parseSceneFileStatic(filePath) {
   const navBlock = parsePropObjectBlock(src, "narrative");
   if (navBlock) {
     narrative = {};
-    for (const k of ["role", "polarity", "connector", "turn", "because", "handoff", "question", "claim", "evidence", "source", "callback"]) {
+    for (const k of ["role", "polarity", "connector", "turn", "because", "continuity", "proof", "handoff", "question", "claim", "evidence", "source", "callback"]) {
       const v = parsePropString(navBlock, k);
       if (v !== null) narrative[k] = v;
     }
