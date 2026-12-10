@@ -671,6 +671,226 @@ export function createTypography(gfx, getPpu, fontPresets = DEFAULT_FONT_PRESETS
       return group;
     }
 
+    /**
+     * Place this TextBlock physically inside a Cinema stage so ink receives directional key sunlight,
+     * architectural gobo light cookies, soft PCF shadows, sky/ground bounce irradiance, and height fog.
+     */
+    inStage(
+      stage,
+      scale = 0.008,
+      { gain = 1, shadowWeight = 0.80, fogWeight = 1.0, depthTest = true, polygonOffset = true, renderOrder = 1 } = {}
+    ) {
+      const su = stage?.sharedUniforms;
+      if (!su) return this.in3D(scale, { gain, depthTest });
+      const prevMat = this.mat;
+      const litVert = `precision highp float;
+in vec2 position;
+in vec4 iRect,iUv,iT,iF,iC;
+in vec4 iX;
+uniform mat4 projectionMatrix,viewMatrix,modelMatrix;
+uniform mat4 uShadowMatrix;
+uniform float uFlip;
+out vec2 vUv;
+out vec4 vC,vF,vClip,vShadowCoord;
+out vec2 vP;
+out vec3 vWorld,vNormal;
+flat out vec4 vCell;
+void main(){
+  vec2 c=iRect.xy+iRect.zw*.5;
+  vec2 q=position*iRect.zw*iX.xy*iT.z;
+  q.x+=-q.y*iF.w;
+  float sn=sin(iT.w),cs=cos(iT.w);
+  q=vec2(q.x*cs-q.y*sn,q.x*sn+q.y*cs);
+  vec2 p=c+q+iT.xy;
+  vP=p;
+  vUv=iUv.xy+(position+.5)*iUv.zw;
+  vCell=vec4(iUv.xy,iUv.xy+iUv.zw);
+  vC=iC;
+  vF=iF;
+  vClip=vec4(iX.zw,0.,0.);
+  vec4 wp=modelMatrix*vec4(p.x,uFlip>.5?-p.y:p.y,0.,1.);
+  vWorld=wp.xyz;
+  vNormal=normalize(transpose(inverse(mat3(modelMatrix)))*vec3(0.,0.,1.));
+  vShadowCoord=uShadowMatrix*vec4(wp.xyz+vNormal*0.025,1.);
+  gl_Position=projectionMatrix*viewMatrix*wp;
+}`;
+      const stageFrag = `precision highp float;
+precision highp sampler2D;
+in vec2 vUv;
+in vec4 vC,vF,vClip,vShadowCoord;
+in vec2 vP;
+in vec3 vWorld,vNormal;
+flat in vec4 vCell;
+out vec4 o;
+uniform sampler2D tA,uShadowMap;
+uniform vec2 uPx,uGoboOffset;
+uniform float uAlpha,uLinear,uGain,uPpu,uShadowWeight,uFogWeight;
+uniform float uShadowBias,uShadowRadius,uHasShadow,uGoboType,uBounceStrength;
+uniform float uFogDensity,uFogHeight,uFogBase,uHasFogSun,uFogSunExp,uFogSunStrength;
+uniform vec4 uGoboParams;
+uniform vec3 uSunDir,uSunCol,uSkyCol,uGroundCol,uBounceCol,uFogCol,uFogSunCol,uCamPos;
+float _tsGlyph(vec2 u){
+  return any(lessThan(u,vCell.xy))||any(lessThan(vCell.zw,u))?0.:texture(tA,u).a;
+}
+float _tsHash(vec2 p){
+  vec3 p3=fract(vec3(p.xyx)*0.1031);
+  p3+=dot(p3,p3.yzx+33.33);
+  return fract((p3.x+p3.y)*p3.z);
+}
+float _tsShadow(vec4 sc,float ndl){
+  if(uHasShadow<0.5) return 1.0;
+  vec3 proj=sc.xyz/max(sc.w,1e-5)*0.5+0.5;
+  if(proj.x<=0.002||proj.x>=0.998||proj.y<=0.002||proj.y>=0.998||proj.z>=0.999) return 1.0;
+  vec2 texel=1.0/vec2(textureSize(uShadowMap,0));
+  float bias=uShadowBias*(1.0+(1.0-clamp(ndl,0.0,1.0))*2.4);
+  float rot=_tsHash(gl_FragCoord.xy)*6.2831853;
+  float lit=0.0;
+  for(int i=0;i<8;i++){
+    float r=sqrt((float(i)+0.5)/8.0)*uShadowRadius;
+    float ang=float(i)*2.39996323+rot;
+    float dv=texture(uShadowMap,proj.xy+vec2(cos(ang),sin(ang))*r*texel).r;
+    lit+=proj.z-bias<=dv?1.0:0.0;
+  }
+  return lit/8.0;
+}
+float _tsGobo(vec3 wp,vec3 L){
+  if(uGoboType<0.5) return 1.0;
+  vec3 upRef=abs(L.y)<0.96?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0);
+  vec3 rt=normalize(cross(upRef,L));
+  vec3 up=cross(L,rt);
+  vec2 guv=vec2(dot(wp,rt),dot(wp,up))*uGoboParams.x+uGoboOffset;
+  float bar=uGoboParams.y;
+  float soft=max(0.004,uGoboParams.z);
+  float str=clamp(uGoboParams.w,0.0,1.0);
+  float mask=1.0;
+  if(uGoboType<1.5){
+    vec2 f=abs(fract(guv)-0.5);
+    mask=smoothstep(bar,bar+soft,f.x)*smoothstep(bar,bar+soft,f.y);
+  }else if(uGoboType<2.5){
+    float fy=abs(fract(guv.y*2.4)-0.5);
+    mask=smoothstep(bar*1.6,bar*1.6+soft,fy);
+  }else if(uGoboType<3.5){
+    vec2 f=vec2(fract(guv.x)-0.5,fract(guv.y*0.5));
+    float side=smoothstep(bar*1.5,bar*1.5+soft,0.5-abs(f.x));
+    float archTop=1.0-smoothstep(0.32-bar,0.32-bar+soft,length(vec2(f.x,max(0.0,f.y-0.55))));
+    mask=side*archTop*smoothstep(0.02,0.06,f.y);
+  }else{
+    float n=sin(guv.x*4.1)*cos(guv.y*3.7)*0.5+0.5;
+    mask=smoothstep(0.35-soft,0.65+soft,n);
+  }
+  return mix(1.0,mask,str);
+}
+void main(){
+  if(vF.z>.5&&(vP.y<vClip.x||vP.y>vClip.y)) discard;
+  float a;
+  float b=vF.y*uPpu;
+  if(b<.4) a=_tsGlyph(vUv);
+  else{
+    a=0.;float w=0.;
+    for(int i=0;i<16;i++){
+      float f=(float(i)+.5)/16.;
+      float r=sqrt(f)*b;
+      float t=float(i)*2.399963;
+      float g=exp(-2.2*f);
+      a+=g*_tsGlyph(vUv+vec2(cos(t),sin(t))*r*uPx);
+      w+=g;
+    }
+    a/=w;
+  }
+  a*=vF.x*uAlpha;
+  if(a<0.002) discard;
+  vec3 c=vC.rgb;
+  c=mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));
+  vec3 N=normalize(vNormal);
+  vec3 V=normalize(uCamPos-vWorld);
+  if(dot(N,V)<0.0) N=-N;
+  vec3 L=normalize(uSunDir);
+  float ndl=max(dot(N,L),0.0);
+  float litMask=_tsShadow(vShadowCoord,ndl)*_tsGobo(vWorld,L);
+  float hemi=N.y*0.5+0.5;
+  float oppSun=clamp(dot(N,-normalize(vec3(L.x,0.01,L.z)))*0.5+0.5,0.0,1.0);
+  vec3 irrad=mix(uGroundCol*(0.76+0.42*oppSun),uSkyCol,hemi)
+    +uBounceCol*uBounceStrength*clamp(0.5-0.5*N.y,0.0,1.0)*(0.45+0.55*oppSun)
+    +uSunCol*(ndl/3.14159265)*litMask;
+  c*=mix(vec3(1.0),irrad,clamp(uShadowWeight,0.0,1.0))*uGain;
+  if(uFogDensity>1e-5&&uFogWeight>1e-4){
+    float dist=length(vWorld-uCamPos);
+    vec3 rd=(vWorld-uCamPos)/max(dist,1e-4);
+    float fogAmt=clamp(1.0-exp(-pow(dist*uFogDensity,1.18)),0.0,0.95)*uFogWeight;
+    float mu=max(dot(rd,L),0.0);
+    vec3 mieCol=uHasFogSun>0.5?uFogSunCol:uSunCol*0.55;
+    vec3 fogCol=mix(uFogCol,mieCol,pow(mu,max(uFogSunExp,1.0))*uFogSunStrength);
+    c=mix(c,fogCol,fogAmt);
+  }
+  o=vec4(max(c,vec3(0.0))*a,a*vC.a);
+}`;
+      prevMat.uniforms.uLinear.value = 1;
+      prevMat.uniforms.uGain.value = gain;
+      prevMat.uniforms.uFlip.value = 1;
+      const litMat = new THREE.RawShaderMaterial({
+        vertexShader: litVert,
+        fragmentShader: stageFrag,
+        glslVersion: THREE.GLSL3,
+        transparent: true,
+        depthTest,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset,
+        polygonOffsetFactor: polygonOffset ? -1 : 0,
+        polygonOffsetUnits: polygonOffset ? -2 : 0,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        blendSrcAlpha: THREE.OneFactor,
+        blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+        uniforms: {
+          tA: prevMat.uniforms.tA,
+          uPx: prevMat.uniforms.uPx,
+          uAlpha: prevMat.uniforms.uAlpha,
+          uLinear: prevMat.uniforms.uLinear,
+          uGain: prevMat.uniforms.uGain,
+          uFlip: prevMat.uniforms.uFlip,
+          uPpu: prevMat.uniforms.uPpu,
+          uShadowWeight: { value: shadowWeight },
+          uFogWeight: { value: fogWeight },
+          uSunDir: su.uSunDir,
+          uSunCol: su.uSunCol,
+          uSkyCol: su.uSkyCol,
+          uGroundCol: su.uGroundCol,
+          uBounceCol: su.uBounceCol,
+          uBounceStrength: su.uBounceStrength,
+          uShadowMap: su.uShadowMap,
+          uShadowMatrix: su.uShadowMatrix,
+          uShadowBias: su.uShadowBias,
+          uShadowRadius: su.uShadowRadius,
+          uHasShadow: su.uHasShadow,
+          uGoboType: su.uGoboType,
+          uGoboParams: su.uGoboParams,
+          uGoboOffset: su.uGoboOffset,
+          uFogCol: su.uFogCol,
+          uFogSunCol: su.uFogSunCol,
+          uFogDensity: su.uFogDensity,
+          uFogHeight: su.uFogHeight,
+          uFogBase: su.uFogBase,
+          uHasFogSun: su.uHasFogSun,
+          uFogSunExp: su.uFogSunExp,
+          uFogSunStrength: su.uFogSunStrength,
+          uCamPos: su.uCamPos,
+        },
+      });
+      this.mat = litMat;
+      this.mesh.material = litMat;
+      this.mesh.renderOrder = renderOrder;
+      this.mesh.userData.noShadow = true;
+      prevMat.dispose();
+      this._is3D = true;
+      const group = new THREE.Group();
+      group.scale.setScalar(scale);
+      group.add(this.mesh);
+      this.x = this.y = 0;
+      return group;
+    }
+
     dispose() {
       blocks.delete(this);
       this.tex.dispose();

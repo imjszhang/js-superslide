@@ -1,40 +1,38 @@
 /**
- * Open Science — 可透视的科学 (`decks/open-science`)
- *
- * 100% Full-Bleed One-Take Optical Specimen Cinema:
- * - Darkfield Immersion Microscopy (Scenes 01-04) -> Sunlit Archival Cotton-Vellum (Scenes 05-06)
- * - Lit & Shadowed 3D Surface Transitions: `glass-peel`, `lens-plunge`, `prism-louvre`, `vellum-turn`
- *   plus 3D camera-matched `portal-in` continuity.
+ * AIPOCH Open-Science Sprint 2026 — Stage 2 Hero Scene Slice (`capsule`)
+ * Single-scene visual benchmark prior to completing the remaining 4 scenes.
  */
 
-import { mountDeck, createSynthAudio } from "superslide";
-import { OPEN_SCIENCE_TRANSITIONS } from "./transitions.js";
+import { mountDeck, createSynthAudio, DEFAULT_FONT_FACES } from "superslide";
 import { SCORE } from "./score.js";
-import { s01Lens } from "./scenes/s01-lens.js";
-import { s02Slits } from "./scenes/s02-slits.js";
-import { s03Culture } from "./scenes/s03-culture.js";
-import { s04Lattice } from "./scenes/s04-lattice.js";
-import { s05Scale } from "./scenes/s05-scale.js";
-import { s06Light } from "./scenes/s06-light.js";
+import { s03Capsule } from "./scenes/s03-capsule.js";
+
+const DECK_FONT_FACES = [
+  ...DEFAULT_FONT_FACES,
+  ["DeckCJK", "deck-cjk-sans.woff2", { weight: "100 900" }],
+  ["DeckCJKSerif", "deck-cjk-serif.woff2", { weight: "200 900" }],
+];
 
 mountDeck({
-  scenes: [
-    s01Lens,
-    s02Slits,
-    s03Culture,
-    s04Lattice,
-    s05Scale,
-    s06Light,
-  ],
-  transitions: OPEN_SCIENCE_TRANSITIONS,
+  scenes: [s03Capsule],
+  transitions: [],
+  fonts: { faces: DECK_FONT_FACES },
+  hud: {
+    color: "auto",
+    lightColor: "#f2efe8",
+    darkColor: "#17191c",
+    threshold: 0.45,
+    font: "monoMed",
+    alpha: 0.72,
+  },
   makeAudio: () =>
     createSynthAudio({
       score: SCORE,
       masterGain: 0.72,
-      musicGain: 0.32,
+      musicGain: 0.34,
       ducking: true,
       uiHighpassHz: 240,
       maxPeak: 0.86,
     }),
-  loadingText: "Calibrating Optical Specimen Bench",
+  loadingText: "AIPOCH Open-Science · .science Capsule",
 });

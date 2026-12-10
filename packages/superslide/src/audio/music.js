@@ -423,7 +423,12 @@ export function createMusicBus(ac, out, gain = 0.5) {
 
 export function resolveCue(score, sceneId) {
   if (!score || !score.cues) return null;
-  if (score.map && score.map[sceneId]) return score.map[sceneId];
+  if (score.map && Object.prototype.hasOwnProperty.call(score.map, sceneId)) {
+    const mapped = score.map[sceneId];
+    return mapped === null || mapped === false || mapped === "silence" || mapped === ""
+      ? null
+      : mapped;
+  }
   if (score.cues[sceneId]) return sceneId;
   return score.defaultCue || null;
 }

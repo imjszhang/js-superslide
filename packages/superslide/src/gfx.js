@@ -250,6 +250,37 @@ export function createGfx(canvas, { headless = false } = {}) {
       copyPass.render(out);
     },
 
+    /**
+     * Pre-bake a static procedural shader texture once into a mipmapped render target.
+     */
+    bakeTexture(
+      fragBody,
+      {
+        w = 512,
+        h = 512,
+        wrap = THREE.RepeatWrapping,
+        mips = true,
+        type = THREE.UnsignedByteType,
+        filter = THREE.LinearFilter,
+        uniforms = {},
+      } = {}
+    ) {
+      const rt = gfx.target({ w, h, wrap, mips, type, filter });
+      const pass = gfx.pass(fragBody, uniforms);
+      try {
+        pass.render(rt, true);
+      } finally {
+        pass.dispose();
+      }
+      return {
+        texture: rt.texture,
+        rt,
+        dispose() {
+          gfx.free(rt);
+        },
+      };
+    },
+
     /** Create a ping-pong FBO pair for iterative GPU simulation (reaction-diffusion, fluids, trails). */
     pingPong(opts = {}) {
       return createPingPong(gfx, renderer, opts);

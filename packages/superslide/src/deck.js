@@ -386,22 +386,28 @@ export async function createDeck({
   let lastHudColor = "";
 
   function resolveHud(slot) {
+    const deckHud = hud && typeof hud === "object" ? hud : {};
     const rawCfg = slot.def.hud === "auto" ? { color: "auto" } : slot.def.hud || {};
-    const defaultAuto = hud === "auto";
+    const defaultAuto = hud === "auto" || deckHud.color === "auto";
     const beatDef = slot.def.beats[slot.s.beat] || {};
     const rawTxt =
       (slot.inst && slot.inst.page && slot.inst.page(slot.s)) ??
       beatDef.page ??
       `${slot.i + 1}`;
-    const rawColor = typeof rawCfg.color === "function" ? rawCfg.color(slot.s) : rawCfg.color;
+    const rawColor =
+      (typeof rawCfg.color === "function" ? rawCfg.color(slot.s) : rawCfg.color) ??
+      (typeof deckHud.color === "function" ? deckHud.color(slot.s) : deckHud.color);
     return {
       txt: rawTxt === false || rawTxt === null ? "" : String(rawTxt),
       color: rawColor || (defaultAuto ? "auto" : "#ffffff"),
-      lightColor: rawCfg.lightColor || "#f4f1ea",
-      darkColor: rawCfg.darkColor || "#14171d",
-      threshold: rawCfg.threshold ?? 0.46,
-      font: (typeof rawCfg.font === "function" ? rawCfg.font(slot.s) : rawCfg.font) || "monoMed",
-      alpha: rawCfg.alpha ?? 0.75,
+      lightColor: rawCfg.lightColor || deckHud.lightColor || "#f4f1ea",
+      darkColor: rawCfg.darkColor || deckHud.darkColor || "#14171d",
+      threshold: rawCfg.threshold ?? deckHud.threshold ?? 0.46,
+      font:
+        (typeof rawCfg.font === "function" ? rawCfg.font(slot.s) : rawCfg.font) ||
+        deckHud.font ||
+        "monoMed",
+      alpha: rawCfg.alpha ?? deckHud.alpha ?? 0.75,
     };
   }
 

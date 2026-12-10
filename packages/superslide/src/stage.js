@@ -6,11 +6,32 @@
  * - Unified GLSL 300 es physical material factory (`stage.material(hooks, opts)`) with metallic-roughness GGX,
  *   analytic horizon/sky/ground specular reflection response, Vogel-disk PCF soft shadows, backlit SSS, and haze
  * - Lazy planar reflection helper (`stage.reflection({ planeY, scale })`) for water, glass, and mirror planes
- * - Procedural offline PMREM Studio IBL presets ("darkfield" | "studio" | "gallery" | "warm" | "void")
+ * - Procedural offline PMREM Studio IBL presets (`"darkfield" | "studio" | "gallery" | "warm"`) that
+ *   populate `scene.environment` for native `MeshStandardMaterial` / `MeshPhysicalMaterial`; pass
+ *   `ibl: "none"` (or `"void"`) when shading exclusively with `stage.material()` (which uses analytic
+ *   `_smEnvRadiance`) to skip unneeded PMREM baking
  */
 
 import * as THREE from "three";
 import { projectRect } from "./primitives.js";
+import { seededRandom } from "./geo.js";
+import { GLSL_ATMOS } from "./glsl.js";
+import { evalDirector, handFloat } from "./motion.js";
+
+const ENV_STYLE_MAP = {
+  natural: 0,
+  darkroom: 1,
+  studio: 2,
+  window: 3,
+};
+
+const GOBO_STYLE_MAP = {
+  none: 0,
+  window: 1,
+  blinds: 2,
+  arch: 3,
+  canopy: 4,
+};
 
 const IBL_PRESETS = {
   darkfield: {
@@ -47,6 +68,7 @@ const IBL_PRESETS = {
     ],
   },
   void: null,
+  none: null,
 };
 
 let fallbackWhiteTex = null;
@@ -136,6 +158,44 @@ float _smHash(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+float _smNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(_smHash(i), _smHash(i + vec2(1.0, 0.0)), u.x),
+    mix(_smHash(i + vec2(0.0, 1.0)), _smHash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+float stageGobo(vec3 worldPos, vec3 L) {
+  if (uGoboType < 0.5) return 1.0;
+  vec3 upRef = abs(L.y) < 0.96 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 rt = normalize(cross(upRef, L));
+  vec3 up = cross(L, rt);
+  vec2 guv = vec2(dot(worldPos, rt), dot(worldPos, up)) * uGoboParams.x + uGoboOffset;
+  float bar = uGoboParams.y;
+  float soft = max(0.004, uGoboParams.z);
+  float str = clamp(uGoboParams.w, 0.0, 1.0);
+  float mask = 1.0;
+  if (uGoboType < 1.5) {
+    vec2 f = abs(fract(guv) - 0.5);
+    mask = smoothstep(bar, bar + soft, f.x) * smoothstep(bar, bar + soft, f.y);
+  } else if (uGoboType < 2.5) {
+    float fy = abs(fract(guv.y * 2.4) - 0.5);
+    mask = smoothstep(bar * 1.6, bar * 1.6 + soft, fy);
+  } else if (uGoboType < 3.5) {
+    vec2 f = vec2(fract(guv.x) - 0.5, fract(guv.y * 0.5));
+    float side = smoothstep(bar * 1.5, bar * 1.5 + soft, 0.5 - abs(f.x));
+    float archTop = 1.0 - smoothstep(0.32 - bar, 0.32 - bar + soft, length(vec2(f.x, max(0.0, f.y - 0.55))));
+    mask = side * archTop * smoothstep(0.02, 0.06, f.y);
+  } else {
+    float n = _smNoise(guv * 2.8) * 0.62 + _smNoise(guv * 6.4 + vec2(3.1, 1.7)) * 0.38;
+    mask = smoothstep(0.42 - soft, 0.58 + soft, n);
+  }
+  return mix(1.0, mask, str);
+}
+
 float stageShadow(vec4 sc, float ndl) {
   if (uHasShadow < 0.5) return 1.0;
   vec3 proj = sc.xyz / max(sc.w, 1e-5) * 0.5 + 0.5;
@@ -166,7 +226,40 @@ vec3 _smEnvRadiance(vec3 rd, float rough) {
   float mu = max(dot(d, uSunDir), 0.0);
   float sunExp = mix(96.0, 4.0, rough * rough);
   vec3 sunLobe = uSunCol * pow(mu, sunExp) * mix(0.45, 0.08, rough);
-  return mix(skyGrad + sunLobe, mix(uGroundCol, uSkyCol, elev), rough * 0.48);
+  if (uEnvStyle < 0.5) {
+    return mix(skyGrad + sunLobe, mix(uGroundCol, uSkyCol, elev), rough * 0.48) * uEnvIntensity;
+  }
+  float sharpEdge = mix(0.03, 0.34, rough * rough);
+  if (uEnvStyle < 1.5) {
+    vec3 baseCol = mix(uGroundCol * 0.42, uSkyCol * 0.16, elev);
+    float topStrip = smoothstep(0.42 - sharpEdge, 0.54 + sharpEdge, d.y) * smoothstep(0.75 + sharpEdge, 0.15, abs(d.x));
+    float leftRimStrip = (1.0 - smoothstep(0.12 - sharpEdge * 0.4, 0.22 + sharpEdge, abs(d.x + 0.68))) * smoothstep(-0.25, 0.20, d.y);
+    float rightKeyStrip = (1.0 - smoothstep(0.10 - sharpEdge * 0.4, 0.20 + sharpEdge, abs(d.x - 0.72))) * (1.0 - smoothstep(0.18, 0.36 + sharpEdge, abs(d.y - 0.16)));
+    float negFill = mix(0.24, 1.0, smoothstep(0.01, 0.16 + sharpEdge, abs(d.y - 0.01)));
+    vec3 col = baseCol * negFill
+      + mix(vec3(1.0), uSunCol, 0.38) * topStrip * mix(1.35, 0.28, rough)
+      + uRimCol * leftRimStrip * mix(1.55, 0.32, rough)
+      + uSunCol * rightKeyStrip * mix(1.25, 0.24, rough)
+      + sunLobe * 0.85;
+    return max(col, vec3(0.0)) * uEnvIntensity;
+  }
+  if (uEnvStyle < 2.5) {
+    float ceilBox = smoothstep(0.32 - sharpEdge, 0.48 + sharpEdge, d.y);
+    float sideCards = 1.0 - smoothstep(0.16 - sharpEdge * 0.4, 0.30 + sharpEdge, abs(abs(d.x) - 0.78));
+    vec3 col = mix(uGroundCol * 0.85, uSkyCol * 0.48, elev)
+      + (uSkyCol + vec3(0.45)) * ceilBox * mix(1.45, 0.42, rough)
+      + mix(uRimCol, uSunCol, d.x * 0.5 + 0.5) * sideCards * mix(1.10, 0.26, rough)
+      + sunLobe;
+    return max(col, vec3(0.0)) * uEnvIntensity;
+  }
+  float winPaneX = smoothstep(0.04, 0.08 + sharpEdge, abs(fract(d.x * 3.5) - 0.5));
+  float winPaneY = smoothstep(0.04, 0.08 + sharpEdge, abs(fract(d.y * 2.5) - 0.5));
+  float winMask = smoothstep(0.30 + sharpEdge, 0.05, abs(d.x - 0.52)) * smoothstep(-0.08, 0.15, d.y) * smoothstep(0.76, 0.42, d.y);
+  vec3 col = mix(uGroundCol * 0.5, uSkyCol * 0.28, elev)
+    + uSunCol * winMask * winPaneX * winPaneY * mix(1.85, 0.36, rough)
+    + uRimCol * smoothstep(-0.2, -0.7, d.x) * 0.35
+    + sunLobe * 0.65;
+  return max(col, vec3(0.0)) * uEnvIntensity;
 }
 
 vec3 stageShade(Surface s, vec3 worldPos, vec3 geomNormal, vec4 shadowCoord) {
@@ -195,7 +288,7 @@ vec3 stageShade(Surface s, vec3 worldPos, vec3 geomNormal, vec4 shadowCoord) {
   float ndh = max(dot(N, H), 0.0);
   float vdh = max(dot(V, H), 0.0);
 
-  float sh = stageShadow(shadowCoord, ndl);
+  float sh = stageShadow(shadowCoord, ndl) * stageGobo(worldPos, L);
   vec3 F0 = mix(vec3(0.04), s.albedo, metal);
   float a = rough * rough;
   float a2 = max(a * a, 1e-4);
@@ -208,10 +301,11 @@ vec3 stageShade(Surface s, vec3 worldPos, vec3 geomNormal, vec4 shadowCoord) {
   vec3 specDirect = (D * G * F) / max(4.0 * ndv * ndl, 1e-4) * uSunCol * ndl * sh;
   vec3 diffDirect = s.albedo * (1.0 - metal) * (vec3(1.0) - F) * (ndl / 3.14159265) * uSunCol * sh;
 
-  // Hemisphere diffuse irradiance + warm anti-sun ground bounce
+  // 3-way cinema diffuse irradiance: cool sky fill + subtle ground hemi + directional sunlit bounce
   float hemi = N.y * 0.5 + 0.5;
   float oppSun = clamp(dot(N, -normalize(vec3(L.x, 0.01, L.z))) * 0.5 + 0.5, 0.0, 1.0);
-  vec3 irrad = mix(uGroundCol * (0.76 + 0.42 * oppSun), uSkyCol, hemi);
+  float bounceMask = clamp(0.5 - 0.5 * N.y, 0.0, 1.0) * (0.45 + 0.55 * oppSun);
+  vec3 irrad = mix(uGroundCol * (0.76 + 0.42 * oppSun), uSkyCol, hemi) + uBounceCol * uBounceStrength * bounceMask;
   vec3 diffAmb = s.albedo * (1.0 - metal) * irrad * s.ao;
 
   // Analytic environment specular reflection with roughness-damped Schlick Fresnel
@@ -271,6 +365,11 @@ export function createStage(ctx, opts = {}) {
     near = 0.1,
     far = 80,
     ibl = "darkfield",
+    env = "natural",
+    envIntensity = 1.0,
+    gobo = "none",
+    bounceColor = 0xd8b892,
+    bounceStrength = 0.0,
     fog = null,
     shadows = true,
     shadow = null,
@@ -367,8 +466,10 @@ export function createStage(ctx, opts = {}) {
     return rtShadow;
   }
 
+  const baseSunColor = new THREE.Color().set(keyColor);
+  let sunIntensity = keyIntensity;
   const initSunDir = new THREE.Vector3(...(shadowCfg?.dir || keyPos)).normalize();
-  const initSunCol = new THREE.Color().set(keyColor).multiplyScalar(keyIntensity);
+  const initSunCol = baseSunColor.clone().multiplyScalar(sunIntensity);
   const initSkyCol = new THREE.Color().set(fillSky).multiplyScalar(fillIntensity);
   const initGroundCol = new THREE.Color().set(fillGround).multiplyScalar(fillIntensity);
   const initRimCol = new THREE.Color().set(rimColor).multiplyScalar(rimIntensity * 0.5);
@@ -394,6 +495,24 @@ export function createStage(ctx, opts = {}) {
     uFogSunExp: { value: fog?.sunExp ?? 6.0 },
     uFogSunStrength: { value: fog?.sunStrength ?? 0.42 },
     uSpecularAA: { value: specularAA },
+    uEnvStyle: { value: ENV_STYLE_MAP[env] ?? 0 },
+    uEnvIntensity: { value: envIntensity },
+    uGoboType: { value: typeof gobo === "string" ? (GOBO_STYLE_MAP[gobo] ?? 0) : (GOBO_STYLE_MAP[gobo?.type] ?? 0) },
+    uGoboParams: {
+      value: new THREE.Vector4(
+        gobo?.scale ?? 0.34,
+        gobo?.bar ?? 0.08,
+        gobo?.softness ?? 0.045,
+        gobo?.strength ?? 0.85
+      ),
+    },
+    uGoboOffset: { value: new THREE.Vector2(gobo?.offset?.[0] ?? 0, gobo?.offset?.[1] ?? 0) },
+    uBounceCol: { value: new THREE.Color().set(bounceColor) },
+    uBounceStrength: { value: bounceStrength },
+    uBackMap: { value: getFallbackWhiteTex() },
+    uBackBlurMap: { value: getFallbackWhiteTex() },
+    uHasBack: { value: 0 },
+    uBackSize: { value: new THREE.Vector2(1, 1) },
     uCamPos: { value: new THREE.Vector3(0, 1.2, 6) },
     uTime: { value: 0 },
   };
@@ -429,7 +548,7 @@ export function createStage(ctx, opts = {}) {
   scene.add(keyLight, rimLight, fillLight);
 
   let envRT = null;
-  if (ibl && ibl !== "void" && ctx.gfx.r) {
+  if (ibl && ibl !== "void" && ibl !== "none" && ctx.gfx.r) {
     envRT = bakeProceduralIBL(ctx.gfx.r, ibl);
     if (envRT) scene.environment = envRT.texture;
   }
@@ -442,6 +561,39 @@ export function createStage(ctx, opts = {}) {
   const tmpSunP = new THREE.Vector3();
   const ownedMaterials = [];
   const ownedReflections = [];
+  const ownedDusts = [];
+  const ownedSkies = [];
+  const directorDof = { active: false, aperture: 0, focusDist: 5, maxBlur: 0.0085 };
+
+  let rtBack = null;
+  let rtBackBlurA = null;
+  let rtBackBlurB = null;
+  let backBlurPass = null;
+  function ensureRefractionTargets() {
+    if (rtBack) return;
+    const prevOwner = ctx.gfx.owner;
+    ctx.gfx.owner = stageOwner;
+    try {
+      rtBack = ctx.gfx.target({ depth: false, scale: 1, type: THREE.HalfFloatType });
+      rtBackBlurA = ctx.gfx.target({ depth: false, scale: 0.5, type: THREE.HalfFloatType });
+      rtBackBlurB = ctx.gfx.target({ depth: false, scale: 0.5, type: THREE.HalfFloatType });
+      backBlurPass = ctx.gfx.pass(
+        `uniform sampler2D tA;
+         uniform vec2 uDir;
+         void main() {
+           vec3 c = texture(tA, vUv).rgb * 0.227027;
+           c += texture(tA, clamp(vUv + uDir * 1.384615, 0.001, 0.999)).rgb * 0.316216;
+           c += texture(tA, clamp(vUv - uDir * 1.384615, 0.001, 0.999)).rgb * 0.316216;
+           c += texture(tA, clamp(vUv + uDir * 3.230769, 0.001, 0.999)).rgb * 0.070270;
+           c += texture(tA, clamp(vUv - uDir * 3.230769, 0.001, 0.999)).rgb * 0.070270;
+           o = vec4(c, 1.0);
+         }`,
+        { tA: null, uDir: new THREE.Vector2(1 / 640, 0) }
+      );
+    } finally {
+      ctx.gfx.owner = prevOwner;
+    }
+  }
 
   const stage = {
     scene,
@@ -483,6 +635,16 @@ export function createStage(ctx, opts = {}) {
       fogSunColor = null,
       fogSunExp = null,
       fogSunStrength = null,
+      env: nextEnv = null,
+      envIntensity: nextEnvIntensity = null,
+      gobo: nextGobo = null,
+      goboScale: nextGoboScale = null,
+      goboBar: nextGoboBar = null,
+      goboSoftness: nextGoboSoftness = null,
+      goboStrength: nextGoboStrength = null,
+      goboOffset: nextGoboOffset = null,
+      bounceColor: nextBounceColor = null,
+      bounceStrength: nextBounceStrength = null,
       specularAA: nextSpecAA = null,
       shadowExtent: nextExtent = null,
       shadowTarget = null,
@@ -495,11 +657,15 @@ export function createStage(ctx, opts = {}) {
         keyLight.position.copy(sharedUniforms.uSunDir.value).multiplyScalar(12);
       }
       if (color != null) {
-        setColorOrVec(sharedUniforms.uSunCol.value, color);
-        if (typeof intensity === "number") sharedUniforms.uSunCol.value.multiplyScalar(intensity);
-        keyLight.color.copy(sharedUniforms.uSunCol.value);
-      } else if (typeof intensity === "number") {
-        keyLight.intensity = intensity;
+        setColorOrVec(baseSunColor, color);
+      }
+      if (typeof intensity === "number") {
+        sunIntensity = intensity;
+      }
+      if (color != null || typeof intensity === "number") {
+        sharedUniforms.uSunCol.value.copy(baseSunColor).multiplyScalar(sunIntensity);
+        keyLight.color.copy(baseSunColor);
+        keyLight.intensity = sunIntensity;
       }
       if (sky != null) setColorOrVec(sharedUniforms.uSkyCol.value, sky);
       if (ground != null) setColorOrVec(sharedUniforms.uGroundCol.value, ground);
@@ -514,6 +680,27 @@ export function createStage(ctx, opts = {}) {
       }
       if (typeof fogSunExp === "number") sharedUniforms.uFogSunExp.value = fogSunExp;
       if (typeof fogSunStrength === "number") sharedUniforms.uFogSunStrength.value = fogSunStrength;
+      if (nextEnv != null && nextEnv in ENV_STYLE_MAP) sharedUniforms.uEnvStyle.value = ENV_STYLE_MAP[nextEnv];
+      if (typeof nextEnvIntensity === "number") sharedUniforms.uEnvIntensity.value = nextEnvIntensity;
+      if (nextGobo != null) {
+        if (typeof nextGobo === "string" && nextGobo in GOBO_STYLE_MAP) {
+          sharedUniforms.uGoboType.value = GOBO_STYLE_MAP[nextGobo];
+        } else if (typeof nextGobo === "object") {
+          if (nextGobo.type in GOBO_STYLE_MAP) sharedUniforms.uGoboType.value = GOBO_STYLE_MAP[nextGobo.type];
+          if (typeof nextGobo.scale === "number") sharedUniforms.uGoboParams.value.x = nextGobo.scale;
+          if (typeof nextGobo.bar === "number") sharedUniforms.uGoboParams.value.y = nextGobo.bar;
+          if (typeof nextGobo.softness === "number") sharedUniforms.uGoboParams.value.z = nextGobo.softness;
+          if (typeof nextGobo.strength === "number") sharedUniforms.uGoboParams.value.w = nextGobo.strength;
+          if (Array.isArray(nextGobo.offset)) sharedUniforms.uGoboOffset.value.set(nextGobo.offset[0] ?? 0, nextGobo.offset[1] ?? 0);
+        }
+      }
+      if (typeof nextGoboScale === "number") sharedUniforms.uGoboParams.value.x = nextGoboScale;
+      if (typeof nextGoboBar === "number") sharedUniforms.uGoboParams.value.y = nextGoboBar;
+      if (typeof nextGoboSoftness === "number") sharedUniforms.uGoboParams.value.z = nextGoboSoftness;
+      if (typeof nextGoboStrength === "number") sharedUniforms.uGoboParams.value.w = nextGoboStrength;
+      if (Array.isArray(nextGoboOffset)) sharedUniforms.uGoboOffset.value.set(nextGoboOffset[0] ?? 0, nextGoboOffset[1] ?? 0);
+      if (nextBounceColor != null) setColorOrVec(sharedUniforms.uBounceCol.value, nextBounceColor);
+      if (typeof nextBounceStrength === "number") sharedUniforms.uBounceStrength.value = nextBounceStrength;
       if (typeof nextSpecAA === "number") sharedUniforms.uSpecularAA.value = nextSpecAA;
       if (shadowCfg) {
         if (typeof nextExtent === "number") {
@@ -547,14 +734,18 @@ export function createStage(ctx, opts = {}) {
       sharedUniforms.uShadowMap.value = sRt.depthTexture || getFallbackWhiteTex();
       sharedUniforms.uHasShadow.value = sRt.depthTexture ? 1 : 0;
 
-      const hidden = [];
+      const hiddenNoShadow = [];
+      const hiddenCustomDepth = [];
       scene.traverse((obj) => {
         if (!obj.isMesh || !obj.visible) return;
         const skip =
           obj.userData?.noShadow === true ||
           (obj.material?.transparent === true && obj.userData?.castShadow !== true);
         if (skip) {
-          hidden.push(obj);
+          hiddenNoShadow.push(obj);
+          obj.visible = false;
+        } else if (typeof onCustomDepth === "function" && obj.userData?.customDepth === true) {
+          hiddenCustomDepth.push(obj);
           obj.visible = false;
         }
       });
@@ -566,12 +757,15 @@ export function createStage(ctx, opts = {}) {
         ctx.gfx.draw(scene, shadowCam, sRt, { clear: true, clearDepth: true });
         if (typeof onCustomDepth === "function") {
           scene.overrideMaterial = prevOverride;
+          for (const obj of hiddenCustomDepth) obj.visible = true;
+          hiddenCustomDepth.length = 0;
           onCustomDepth(sRt, shadowCam);
         }
       } finally {
         scene.overrideMaterial = prevOverride;
         scene.background = prevBg;
-        for (const obj of hidden) obj.visible = true;
+        for (const obj of hiddenCustomDepth) obj.visible = true;
+        for (const obj of hiddenNoShadow) obj.visible = true;
       }
       shadowUpdatedThisRender = true;
       return stage;
@@ -668,11 +862,15 @@ in vec3 vNormal;
 in vec2 vUv;
 in vec4 vShadowCoord;
 ${varyings ? varyings.replace(/\bout\b/g, "in") : ""}
-uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uRimCol;
+uniform vec3 uSunDir, uSunCol, uSkyCol, uGroundCol, uRimCol, uBounceCol;
 uniform sampler2D uShadowMap;
-uniform float uShadowBias, uShadowRadius, uHasShadow;
+uniform float uShadowBias, uShadowRadius, uHasShadow, uGoboType, uBounceStrength;
+uniform vec4 uGoboParams;
+uniform vec2 uGoboOffset;
 uniform vec3 uFogCol, uFogSunCol, uCamPos;
-uniform float uFogDensity, uFogHeight, uFogBase, uHasFogSun, uFogSunExp, uFogSunStrength, uSpecularAA, uTime;
+uniform float uFogDensity, uFogHeight, uFogBase, uHasFogSun, uFogSunExp, uFogSunStrength, uSpecularAA, uEnvStyle, uEnvIntensity, uHasBack, uTime;
+uniform sampler2D uBackMap, uBackBlurMap;
+uniform vec2 uBackSize;
 ${autoFragDecls}
 out vec4 o;
 ${STAGE_MAT_LIGHTING}
@@ -765,20 +963,27 @@ void main() {
             .multiply(reflCam.projectionMatrix)
             .multiply(reflCam.matrixWorldInverse);
           const savedCamPos = sharedUniforms.uCamPos.value.clone();
+          const savedHasBack = sharedUniforms.uHasBack.value;
           sharedUniforms.uCamPos.value.copy(reflCam.position);
+          sharedUniforms.uHasBack.value = 0;
           try {
             if (typeof bgPass === "function") {
               bgPass(reflRt, reflCam);
               ctx.gfx.draw(scene, reflCam, reflRt, { clear: false, clearDepth: true });
             } else if (bgPass) {
-              if (bgPass.u?.uCamPos) bgPass.u.uCamPos.value.copy(reflCam.position);
-              bgPass.render(reflRt);
+              if (bgPass._isSky) {
+                bgPass.render(reflRt, reflCam);
+              } else {
+                if (bgPass.u?.uCamPos) bgPass.u.uCamPos.value.copy(reflCam.position);
+                bgPass.render(reflRt);
+              }
               ctx.gfx.draw(scene, reflCam, reflRt, { clear: false, clearDepth: true });
             } else {
               ctx.gfx.draw(scene, reflCam, reflRt, { clear: true, clearDepth: true });
             }
           } finally {
             sharedUniforms.uCamPos.value.copy(savedCamPos);
+            sharedUniforms.uHasBack.value = savedHasBack;
             for (const [m, was] of vis) m.visible = was;
           }
           handle.uReflMap.value = reflRt.texture;
@@ -854,19 +1059,81 @@ void main() {
       return projectRect(pts, cam, ctx.view);
     },
 
-    render(out, s, { bgPass = null, post = {}, prePost = null, shafts = null, forceDepth = false, onCustomDepth = null } = {}) {
+    render(
+      out,
+      s,
+      {
+        sky = null,
+        bgPass = null,
+        clearColor = null,
+        clearAlpha = 1,
+        post = {},
+        prePost = null,
+        shafts = null,
+        forceDepth = false,
+        onCustomDepth = null,
+      } = {}
+    ) {
       sharedUniforms.uCamPos.value.copy(cam.position);
       sharedUniforms.uTime.value = s?.t || 0;
+      for (const d of ownedDusts) d.uniforms.uH.value = ctx.gfx.H || 720;
       if (shadowCfg && shadowCfg.auto && !shadowUpdatedThisRender) {
         stage.updateShadow({ onCustomDepth });
       }
       shadowUpdatedThisRender = false;
 
-      if (bgPass) {
-        bgPass.render(rt);
+      const refractiveMeshes = [];
+      scene.traverse((obj) => {
+        if (obj.isMesh && obj.visible && obj.userData?.refractive === true) {
+          refractiveMeshes.push(obj);
+          obj.visible = false;
+        }
+      });
+
+      const activeBg = sky || bgPass;
+      if (activeBg) {
+        if (activeBg._isSky) activeBg.render(rt, cam);
+        else activeBg.render(rt);
         ctx.gfx.draw(scene, cam, rt, { clear: false, clearDepth: true });
       } else {
-        ctx.gfx.draw(scene, cam, rt, { clear: true, clearDepth: true });
+        ctx.gfx.draw(scene, cam, rt, {
+          clear: true,
+          clearDepth: true,
+          color: clearColor,
+          alpha: clearAlpha,
+        });
+      }
+
+      if (refractiveMeshes.length > 0) {
+        ensureRefractionTargets();
+        ctx.gfx.copy(rt, rtBack);
+        backBlurPass.u.tA.value = rtBack.texture;
+        backBlurPass.u.uDir.value.set(2.2 / Math.max(1, rtBack.width), 0);
+        backBlurPass.render(rtBackBlurA);
+        backBlurPass.u.tA.value = rtBackBlurA.texture;
+        backBlurPass.u.uDir.value.set(0, 2.2 / Math.max(1, rtBackBlurB.height));
+        backBlurPass.render(rtBackBlurB);
+
+        sharedUniforms.uBackMap.value = rtBack.texture;
+        sharedUniforms.uBackBlurMap.value = rtBackBlurB.texture;
+        sharedUniforms.uHasBack.value = 1;
+        sharedUniforms.uBackSize.value.set(rtBack.width, rtBack.height);
+
+        const nonRefractiveHidden = [];
+        scene.traverse((obj) => {
+          if ((obj.isMesh || obj.isPoints || obj.isLine) && obj.visible && obj.userData?.refractive !== true) {
+            nonRefractiveHidden.push(obj);
+            obj.visible = false;
+          }
+        });
+        for (const obj of refractiveMeshes) obj.visible = true;
+        try {
+          ctx.gfx.draw(scene, cam, rt, { clear: false, clearDepth: false });
+        } finally {
+          for (const obj of nonRefractiveHidden) obj.visible = true;
+        }
+      } else {
+        sharedUniforms.uHasBack.value = 0;
       }
 
       let resolvedShafts = null;
@@ -888,12 +1155,16 @@ void main() {
         }
       }
 
+      const resolvedAperture = post.aperture ?? (directorDof.active ? directorDof.aperture : 0);
+      const resolvedFocusDist = post.focusDist ?? (directorDof.active ? directorDof.focusDist : 5.0);
+      const resolvedMaxBlur = post.maxBlur ?? (directorDof.active ? directorDof.maxBlur : 0.0085);
+
       const wantDepth = Boolean(
         depthTexture &&
           (forceDepth ||
             s?._wantDepth === true ||
             resolvedShafts !== null ||
-            (post.aperture ?? 0) > 1e-4 ||
+            resolvedAperture > 1e-4 ||
             (post.ao ?? 0) > 1e-4)
       );
       let depthTex = null;
@@ -940,8 +1211,273 @@ void main() {
         shafts: resolvedShafts,
         aa,
         time: s?.t || 0,
+        aperture: resolvedAperture,
+        focusDist: resolvedFocusDist,
+        maxBlur: resolvedMaxBlur,
         ...post,
       });
+    },
+
+    dust({
+      count = 260,
+      bounds = [9, 4.2, 7],
+      center = [0, 1.8, 0],
+      size = 0.042,
+      color = 0xffebd0,
+      opacity = 0.42,
+      drift = 0.22,
+      seed = 4096,
+    } = {}) {
+      const rand = seededRandom(seed);
+      const positions = new Float32Array(count * 3);
+      const seeds = new Float32Array(count * 4);
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = center[0] + (rand() - 0.5) * bounds[0];
+        positions[i * 3 + 1] = center[1] + (rand() - 0.5) * bounds[1];
+        positions[i * 3 + 2] = center[2] + (rand() - 0.5) * bounds[2];
+        seeds[i * 4] = rand() * Math.PI * 2;
+        seeds[i * 4 + 1] = 0.55 + rand() * 0.9;
+        seeds[i * 4 + 2] = 0.5 + rand() * 1.1;
+        seeds[i * 4 + 3] = 0.35 + rand() * 0.65;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 4));
+      const uCol = { value: new THREE.Color().set(color) };
+      const uOpacity = { value: opacity };
+      const uSize = { value: size };
+      const uDrift = { value: drift };
+      const uH = { value: ctx.gfx.H || 720 };
+      const mat = new THREE.RawShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uTime: sharedUniforms.uTime,
+          uSunDir: sharedUniforms.uSunDir,
+          uSunCol: sharedUniforms.uSunCol,
+          uCamPos: sharedUniforms.uCamPos,
+          uCol,
+          uOpacity,
+          uSize,
+          uDrift,
+          uH,
+        },
+        vertexShader: `precision highp float;
+        in vec3 position;
+        in vec4 aSeed;
+        uniform mat4 modelViewMatrix, projectionMatrix;
+        uniform float uTime, uSize, uDrift, uH;
+        out vec4 vSeed;
+        out vec3 vWorld;
+        void main() {
+          float t = uTime * aSeed.y * uDrift + aSeed.x;
+          vec3 p = position + vec3(
+            sin(t * 0.71 + position.y * 1.2) * 0.18,
+            cos(t * 0.53 + position.x * 1.1) * 0.14 + uTime * aSeed.y * 0.03 * uDrift,
+            sin(t * 0.63 + position.z * 0.9) * 0.16
+          );
+          vWorld = p;
+          vSeed = aSeed;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = clamp((uSize * aSeed.z * uH) / max(0.4, -mv.z), 1.5, 22.0);
+        }`,
+        fragmentShader: `precision highp float;
+        in vec4 vSeed;
+        in vec3 vWorld;
+        uniform vec3 uCamPos, uSunDir, uSunCol, uCol;
+        uniform float uOpacity, uTime;
+        out vec4 o;
+        void main() {
+          vec2 c = gl_PointCoord * 2.0 - 1.0;
+          float r2 = dot(c, c);
+          if (r2 > 1.0) discard;
+          float softBokeh = pow(1.0 - r2, 1.85);
+          vec3 V = normalize(vWorld - uCamPos);
+          float mie = pow(max(dot(V, normalize(uSunDir)), 0.0), 4.0) * 1.65 + 0.35;
+          float twinkle = 0.65 + 0.35 * sin(uTime * 1.6 * vSeed.y + vSeed.x * 3.0);
+          vec3 tint = mix(uCol, uSunCol, 0.42);
+          float a = softBokeh * uOpacity * vSeed.w * twinkle * clamp(mie * 0.6, 0.25, 1.35);
+          o = vec4(tint * a * 1.4, a);
+        }`,
+      });
+      const points = new THREE.Points(geo, mat);
+      points.userData.noShadow = true;
+      points.frustumCulled = false;
+      scene.add(points);
+      const handle = {
+        points,
+        uniforms: mat.uniforms,
+        setOpacity(v) {
+          uOpacity.value = v;
+        },
+        setColor(c) {
+          setColorOrVec(uCol.value, c);
+        },
+        dispose() {
+          scene.remove(points);
+          geo.dispose();
+          mat.dispose();
+        },
+      };
+      ownedDusts.push(handle);
+      return handle;
+    },
+
+    /**
+     * Composable Rayleigh/Mie sky & drifting volumetric clouds synced with \`uSunDir\`, \`uTime\`,
+     * main camera, and planar mirror reflections (\`refl.render(hide, sky)\`).
+     */
+    sky({
+      zenith = 0x4b7cb8,
+      horizon = 0xe8e2d5,
+      sunColor = 0xfff0d4,
+      ground = 0xc9c1b4,
+      sunIntensity = 1.25,
+      clouds = true,
+      cloudCoverage = 0.44,
+      cloudHeight = 42,
+      cloudSpeed = 1.0,
+    } = {}) {
+      const prevOwner = ctx.gfx.owner;
+      ctx.gfx.owner = stageOwner;
+      let pass = null;
+      try {
+        pass = ctx.gfx.pass(
+          GLSL_ATMOS +
+            `
+            uniform vec3 uFw, uRt, uUp, uSunDir, uZenith, uHoriz, uSunColSky, uGroundSky, uCamPos;
+            uniform float uTan, uAsp, uCloudsOn, uCloudCov, uCloudH, uCloudSpd, uSunInt, uStageTime;
+            void main() {
+              vec2 ndc = vUv * 2.0 - 1.0;
+              vec3 rd = normalize(uFw + uRt * ndc.x * uTan * uAsp + uUp * ndc.y * uTan);
+              vec3 dUp = vec3(rd.x, max(rd.y, 0.001), rd.z);
+              vec3 col = skyRadiance(dUp, uSunDir, uZenith, uHoriz, uSunColSky * uSunInt);
+              if (uCloudsOn > 0.5 && rd.y > 0.012) {
+                vec4 cl = cloudLayer(vec3(uCamPos.x, 0.0, uCamPos.z), dUp, uSunDir, uCloudH, uStageTime * uCloudSpd, uCloudCov);
+                col = mix(col, cl.rgb, cl.a);
+              }
+              if (rd.y < 0.0) {
+                col = mix(uHoriz, uGroundSky, smoothstep(0.0, -0.35, rd.y));
+              }
+              o = vec4(max(col, vec3(0.0)), 1.0);
+            }`,
+          {
+            uFw: new THREE.Vector3(0, 0, -1),
+            uRt: new THREE.Vector3(1, 0, 0),
+            uUp: new THREE.Vector3(0, 1, 0),
+            uCamPos: new THREE.Vector3(0, 1.5, 6),
+            uTan: 0.3,
+            uAsp: 16 / 9,
+            uSunDir: sharedUniforms.uSunDir,
+            uStageTime: sharedUniforms.uTime,
+            uZenith: new THREE.Color().set(zenith),
+            uHoriz: new THREE.Color().set(horizon),
+            uSunColSky: new THREE.Color().set(sunColor),
+            uGroundSky: new THREE.Color().set(ground),
+            uSunInt: sunIntensity,
+            uCloudsOn: clouds ? 1 : 0,
+            uCloudCov: cloudCoverage,
+            uCloudH: cloudHeight,
+            uCloudSpd: cloudSpeed,
+          }
+        );
+      } finally {
+        ctx.gfx.owner = prevOwner;
+      }
+      const handle = {
+        _isSky: true,
+        pass,
+        u: pass.u,
+        render(targetRt, activeCam = cam) {
+          stage.cameraBasis(activeCam, pass.u);
+          pass.render(targetRt);
+          return handle;
+        },
+        set(next = {}) {
+          if (next.zenith != null) setColorOrVec(pass.u.uZenith.value, next.zenith);
+          if (next.horizon != null) setColorOrVec(pass.u.uHoriz.value, next.horizon);
+          if (next.sunColor != null) setColorOrVec(pass.u.uSunColSky.value, next.sunColor);
+          if (next.ground != null) setColorOrVec(pass.u.uGroundSky.value, next.ground);
+          if (typeof next.sunIntensity === "number") pass.u.uSunInt.value = next.sunIntensity;
+          if (typeof next.clouds === "boolean") pass.u.uCloudsOn.value = next.clouds ? 1 : 0;
+          if (typeof next.cloudCoverage === "number") pass.u.uCloudCov.value = next.cloudCoverage;
+          if (typeof next.cloudHeight === "number") pass.u.uCloudH.value = next.cloudHeight;
+          if (typeof next.cloudSpeed === "number") pass.u.uCloudSpd.value = next.cloudSpeed;
+          return handle;
+        },
+        dispose() {
+          pass.dispose();
+        },
+      };
+      ownedSkies.push(handle);
+      return handle;
+    },
+
+    /**
+     * Declarative beat-aware cinema camera rig with Catmull-Rom spline arcs, logarithmic scale pulls,
+     * FOV & roll choreography, handheld inertia, and automatic DoF forwarding into \`stage.render()\`.
+     */
+    director(shots = [], { beats = null, spline = true, hand = null } = {}) {
+      let lastState = null;
+      return {
+        get state() {
+          return lastState;
+        },
+        update(
+          s,
+          { shake = null, offsetPos = null, offsetTarget = null, focusOverride = null, apertureOverride = null } = {}
+        ) {
+          const st = evalDirector(s, shots, { beats, spline });
+          const hf = hand ? handFloat(s?.t || 0, hand) : { x: 0, y: 0, rot: 0 };
+          const px = st.pos[0] + hf.x + (shake?.x || 0) + (offsetPos?.[0] || 0);
+          const py = st.pos[1] + hf.y + (shake?.y || 0) + (offsetPos?.[1] || 0);
+          const pz = st.pos[2] + (offsetPos?.[2] || 0);
+          const tx = st.target[0] + (offsetTarget?.[0] || 0);
+          const ty = st.target[1] + (offsetTarget?.[1] || 0);
+          const tz = st.target[2] + (offsetTarget?.[2] || 0);
+
+          cam.aspect = ctx.gfx.aspect || 16 / 9;
+          cam.fov = st.fov;
+          cam.position.set(px, py, pz);
+          cam.lookAt(tx, ty, tz);
+          const totalRoll = st.roll + (hf.rot || 0) + (shake?.rot || 0);
+          if (Math.abs(totalRoll) > 1e-5) cam.rotateZ(totalRoll);
+          cam.updateProjectionMatrix();
+          cam.updateMatrixWorld(true);
+          sharedUniforms.uCamPos.value.copy(cam.position);
+
+          const fx = focusOverride ? focusOverride[0] : st.focus[0];
+          const fy = focusOverride ? focusOverride[1] : st.focus[1];
+          const fz = focusOverride ? focusOverride[2] : st.focus[2];
+          directorDof.active = true;
+          directorDof.aperture = typeof apertureOverride === "number" ? apertureOverride : st.aperture;
+          directorDof.focusDist = Math.max(0.25, Math.hypot(px - fx, py - fy, pz - fz));
+          directorDof.maxBlur = st.maxBlur;
+          lastState = {
+            ...st,
+            pos: [px, py, pz],
+            target: [tx, ty, tz],
+            roll: totalRoll,
+            aperture: directorDof.aperture,
+            focusDist: directorDof.focusDist,
+          };
+          return lastState;
+        },
+      };
+    },
+
+    /**
+     * Attach a \`ctx.text()\` block physically inside the stage with live lighting, gobo, shadow, and fog.
+     */
+    worldText(block, { scale = 0.008, pos = [0, 0, 0], rot = [0, 0, 0], ...opts } = {}) {
+      const group = typeof block.inStage === "function" ? block.inStage(stage, scale, opts) : block.in3D(scale, opts);
+      group.position.set(pos[0] ?? 0, pos[1] ?? 0, pos[2] ?? 0);
+      group.rotation.set(rot[0] ?? 0, rot[1] ?? 0, rot[2] ?? 0);
+      scene.add(group);
+      return { group, block };
     },
 
     dispose() {
@@ -950,9 +1486,15 @@ void main() {
       if (depthMat) depthMat.dispose();
       if (rtShadow) ctx.gfx.free(rtShadow);
       if (shadowDepthMat) shadowDepthMat.dispose();
+      if (rtBack) ctx.gfx.free(rtBack);
+      if (rtBackBlurA) ctx.gfx.free(rtBackBlurA);
+      if (rtBackBlurB) ctx.gfx.free(rtBackBlurB);
+      if (backBlurPass) backBlurPass.dispose();
       if (envRT) envRT.dispose();
       for (const m of ownedMaterials) m.dispose();
       for (const r of ownedReflections) r.dispose();
+      for (const d of ownedDusts) d.dispose();
+      for (const sk of ownedSkies) sk.dispose();
       keyLight.shadow?.map?.dispose();
     },
   };

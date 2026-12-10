@@ -250,3 +250,273 @@ export function cue(s, beatIdx, startSec, durSec, easeFn = ease.io3) {
   const t = typeof s?.at === "function" ? s.at(beatIdx) : (s?.t ?? 0);
   return timelineWindow(t, startSec, durSec, easeFn);
 }
+
+/**
+ * Uniform cubic Catmull-Rom spline interpolation for numbers or numeric arrays.
+ */
+export function catmullRom(p0, p1, p2, p3, t) {
+  const u = clamp(t, 0, 1);
+  const u2 = u * u;
+  const u3 = u2 * u;
+  const eval1 = (a, b, c, d) =>
+    0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u2 + (-a + 3 * b - 3 * c + d) * u3);
+  if (Array.isArray(p1)) {
+    const out = new Array(p1.length);
+    for (let i = 0; i < p1.length; i++) {
+      out[i] = eval1(p0[i], p1[i], p2[i], p3[i]);
+    }
+    return out;
+  }
+  return eval1(p0, p1, p2, p3);
+}
+
+/**
+ * Staggered eased or second-order spring cascade for element \`index\` of \`count\`.
+ */
+export function staggeredCue(
+  t,
+  index,
+  count,
+  { start = 0, step = 0.12, span = null, dur = 0.85, easeFn = ease.out3, springOpts = null } = {}
+) {
+  const n = Math.max(1, count);
+  const idx = clamp(index, 0, n - 1);
+  const onset =
+    start + (typeof span === "number" && n > 1 ? (idx / (n - 1)) * span : idx * step);
+  if (springOpts) {
+    return spring(t - onset, springOpts.zeta ?? 0.68, springOpts.omega ?? 16);
+  }
+  return timelineWindow(t, onset, dur, easeFn);
+}
+
+/**
+ * Declarative overlapping sub-event map inside a single beat.
+ * Each track entry may be \`[start, dur, easeFn?]\` or \`{ at, dur?, ease?, zeta?, omega? }\`.
+ */
+export function beatTimeline(t, tracks = {}) {
+  const out = {};
+  for (const [name, spec] of Object.entries(tracks)) {
+    if (Array.isArray(spec)) {
+      const [start = 0, dur = 1, fn = ease.io3] = spec;
+      out[name] = timelineWindow(t, start, dur, fn);
+    } else if (spec && typeof spec === "object") {
+      const start = spec.at ?? spec.start ?? 0;
+      if (typeof spec.zeta === "number" || typeof spec.omega === "number") {
+        out[name] = spring(t - start, spec.zeta ?? 0.68, spec.omega ?? 16);
+      } else {
+        out[name] = timelineWindow(t, start, spec.dur ?? 1, spec.ease ?? ease.io3);
+      }
+    } else {
+      out[name] = 0;
+    }
+  }
+  return out;
+}
+
+/**
+ * Deterministic closed-form parabolic drop with damped elastic floor rebounds and ground slide.
+ * 100% stateless for exact \`deck.test.seek()\`, reverse scrub, and shutter-blur exports.
+ */
+export function ballisticBounce(
+  tau,
+  {
+    pos0 = [0, 1, 0],
+    vel0 = [-1.5, 0.5, 0],
+    gravity = 9.8,
+    floorY = 0.05,
+    restitution = 0.45,
+    friction = 2.6,
+    maxBounces = 3,
+  } = {}
+) {
+  const t = Math.max(0, tau);
+  const g = Math.max(0.01, gravity);
+  const e = clamp(restitution, 0, 0.95);
+  const f = Math.max(0, friction);
+  let x = pos0[0];
+  let y = Math.max(floorY, pos0[1]);
+  let z = pos0[2];
+  let vx = vel0[0];
+  let vy = vel0[1];
+  let vz = vel0[2];
+  let rem = t;
+  let bounces = 0;
+
+  for (let b = 0; b <= maxBounces; b++) {
+    const h = Math.max(0, y - floorY);
+    const disc = Math.max(0, vy * vy + 2 * g * h);
+    const tHit = (vy + Math.sqrt(disc)) / g;
+    if (rem < tHit || tHit <= 1e-5) {
+      x += vx * rem;
+      y = Math.max(floorY, y + vy * rem - 0.5 * g * rem * rem);
+      z += vz * rem;
+      vy -= g * rem;
+      return { x, y, z, vx, vy, vz, bounces, settled: false, air: true };
+    }
+    x += vx * tHit;
+    z += vz * tHit;
+    y = floorY;
+    const vImpact = Math.sqrt(disc);
+    rem -= tHit;
+    bounces++;
+    vx *= 1 - Math.min(0.45, e * 0.25 + 0.12);
+    vz *= 1 - Math.min(0.45, e * 0.25 + 0.12);
+    vy = vImpact * e;
+    if (vy < 0.12 || b === maxBounces) {
+      const slideDist = f > 1e-4 ? (1 - Math.exp(-f * rem)) / f : rem;
+      const dampVel = f > 1e-4 ? Math.exp(-f * rem) : 1;
+      return {
+        x: x + vx * slideDist,
+        y: floorY,
+        z: z + vz * slideDist,
+        vx: vx * dampVel,
+        vy: 0,
+        vz: vz * dampVel,
+        bounces,
+        settled: true,
+        air: false,
+      };
+    }
+  }
+  return { x, y: floorY, z, vx: 0, vy: 0, vz: 0, bounces, settled: true, air: false };
+}
+
+/**
+ * Exact damped pendulum angle (radians) with optional continuous gentle harmonic drive.
+ */
+export function dampedPendulum(
+  tau,
+  { angle0 = 0.5, length = 1.0, gravity = 9.8, damping = 1.4, driveAmp = 0, driveFreq = 1.2, phase = 0 } = {}
+) {
+  const t = Math.max(0, tau);
+  const w0 = Math.sqrt(Math.max(0.01, gravity) / Math.max(0.05, length));
+  const wd = Math.sqrt(Math.max(0.01, w0 * w0 - damping * damping));
+  const free = angle0 * Math.exp(-damping * t) * (Math.cos(wd * t) + (damping / wd) * Math.sin(wd * t));
+  const drive = driveAmp ? driveAmp * Math.sin(TAU * driveFreq * t + phase) : 0;
+  return free + drive;
+}
+
+function resolveFocusPoint(focus, fallback) {
+  if (!focus) return fallback;
+  if (Array.isArray(focus)) return focus;
+  if (focus.isObject3D && focus.position) {
+    return [focus.position.x, focus.position.y, focus.position.z];
+  }
+  if (typeof focus.x === "number") return [focus.x, focus.y ?? 0, focus.z ?? 0];
+  return fallback;
+}
+
+/**
+ * Evaluate a deterministic beat-indexed cinema camera director track with Catmull-Rom spline motion,
+ * logarithmic distance pulls (\`logDist\`), FOV & roll interpolation, and automatic Euclidean \`focusDist\`.
+ */
+export function evalDirector(s, shots = [], { beats = null, spline = true } = {}) {
+  if (!shots || shots.length === 0) {
+    return { pos: [0, 1.5, 6], target: [0, 1, 0], fov: 36, roll: 0, aperture: 0, focusDist: 6, maxBlur: 0.0085 };
+  }
+  const beatOffsets = [0];
+  const beatCount = Array.isArray(beats) ? beats.length : 12;
+  for (let i = 0; i < beatCount; i++) {
+    const b = Array.isArray(beats) ? beats[i] : null;
+    const len = b ? Math.max(0.1, (b.delay || 0) + (b.dur || 0) + (b.hold || 0)) : 8.0;
+    beatOffsets.push(beatOffsets[i] + len);
+  }
+  const toTime = (sh) => {
+    if (typeof sh.t === "number") return sh.t;
+    const bi = clamp(Math.floor(sh.beat ?? 0), 0, beatOffsets.length - 1);
+    return beatOffsets[bi] + (sh.at ?? 0);
+  };
+  const keys = shots
+    .map((sh) => ({
+      ...sh,
+      _t: toTime(sh),
+      pos: sh.pos || [0, 1.5, 6],
+      target: sh.target || [0, 1, 0],
+      fov: sh.fov ?? 36,
+      roll: sh.roll ?? 0,
+      aperture: sh.aperture ?? 0,
+      maxBlur: sh.maxBlur ?? 0.0085,
+      logDist: Math.max(1e-3, sh.logDist ?? 1),
+    }))
+    .sort((a, b) => a._t - b._t);
+
+  const curBeat = clamp(Math.floor(s?.beat ?? 0), 0, beatOffsets.length - 1);
+  const curAt = typeof s?.at === "function" ? Math.max(0, s.at(curBeat)) : (s?.t ?? 0);
+  const now = beatOffsets[curBeat] + curAt;
+
+  let pos, target, fov, roll, aperture, maxBlur, focus;
+  if (now <= keys[0]._t || keys.length === 1) {
+    const k = keys[0];
+    pos = k.pos.slice();
+    target = k.target.slice();
+    fov = k.fov;
+    roll = k.roll;
+    aperture = k.aperture;
+    maxBlur = k.maxBlur;
+    focus = resolveFocusPoint(k.focus, target);
+    if (k.logDist !== 1) {
+      pos = [
+        target[0] + (pos[0] - target[0]) * k.logDist,
+        target[1] + (pos[1] - target[1]) * k.logDist,
+        target[2] + (pos[2] - target[2]) * k.logDist,
+      ];
+    }
+  } else if (now >= keys[keys.length - 1]._t) {
+    const k = keys[keys.length - 1];
+    pos = k.pos.slice();
+    target = k.target.slice();
+    fov = k.fov;
+    roll = k.roll;
+    aperture = k.aperture;
+    maxBlur = k.maxBlur;
+    focus = resolveFocusPoint(k.focus, target);
+    if (k.logDist !== 1) {
+      pos = [
+        target[0] + (pos[0] - target[0]) * k.logDist,
+        target[1] + (pos[1] - target[1]) * k.logDist,
+        target[2] + (pos[2] - target[2]) * k.logDist,
+      ];
+    }
+  } else {
+    let i1 = 0;
+    for (let i = 0; i < keys.length - 1; i++) {
+      if (now >= keys[i]._t && now <= keys[i + 1]._t) {
+        i1 = i;
+        break;
+      }
+    }
+    const k0 = keys[Math.max(0, i1 - 1)];
+    const k1 = keys[i1];
+    const k2 = keys[i1 + 1];
+    const k3 = keys[Math.min(keys.length - 1, i1 + 2)];
+    const raw = (now - k1._t) / Math.max(1e-5, k2._t - k1._t);
+    const eFn = k2.ease || ease.io3;
+    const u = eFn(clamp(raw, 0, 1));
+
+    pos = spline
+      ? catmullRom(k0.pos, k1.pos, k2.pos, k3.pos, u)
+      : [lerp(k1.pos[0], k2.pos[0], u), lerp(k1.pos[1], k2.pos[1], u), lerp(k1.pos[2], k2.pos[2], u)];
+    target = spline
+      ? catmullRom(k0.target, k1.target, k2.target, k3.target, u)
+      : [lerp(k1.target[0], k2.target[0], u), lerp(k1.target[1], k2.target[1], u), lerp(k1.target[2], k2.target[2], u)];
+
+    const distScale = Math.exp(lerp(Math.log(k1.logDist), Math.log(k2.logDist), u));
+    if (Math.abs(distScale - 1) > 1e-4) {
+      pos = [
+        target[0] + (pos[0] - target[0]) * distScale,
+        target[1] + (pos[1] - target[1]) * distScale,
+        target[2] + (pos[2] - target[2]) * distScale,
+      ];
+    }
+    fov = lerp(k1.fov, k2.fov, u);
+    roll = lerp(k1.roll, k2.roll, u);
+    aperture = lerp(k1.aperture, k2.aperture, u);
+    maxBlur = lerp(k1.maxBlur, k2.maxBlur, u);
+    const f1 = resolveFocusPoint(k1.focus, k1.target);
+    const f2 = resolveFocusPoint(k2.focus, k2.target);
+    focus = [lerp(f1[0], f2[0], u), lerp(f1[1], f2[1], u), lerp(f1[2], f2[2], u)];
+  }
+
+  const focusDist = Math.max(0.25, Math.hypot(pos[0] - focus[0], pos[1] - focus[1], pos[2] - focus[2]));
+  return { pos, target, fov, roll, aperture, focusDist, maxBlur, focus };
+}

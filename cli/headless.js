@@ -16,6 +16,11 @@ import {
   analyzeSceneCraft,
   analyzeBoundaryContinuity,
 } from "./oracle.js";
+import {
+  analyzeDeckNarrative,
+  extractStaticDeckScript,
+  renderScriptSheetMarkdown,
+} from "./script-sheet.js";
 
 function findChromeBinary() {
   const candidates = [
@@ -234,42 +239,150 @@ function saveDataUrlPng(outFile, dataUrl) {
   fs.writeFileSync(outFile, Buffer.from(base64, "base64"));
 }
 
-function buildSceneCheckpoints(sc) {
-  const beats = sc.beats || [{ dur: 2, delay: 0, hold: 2 }];
-  const b0 = beats[0];
-  const lastIdx = beats.length - 1;
-  const bLast = beats[lastIdx];
-  const lastSettle = (bLast.delay || 0) + bLast.dur + 0.35;
+function beatHoldSec(beat, pad = 0.25) {
+  return Number(((beat.delay || 0) + (beat.dur || 0) + pad).toFixed(3));
+}
 
-  if (beats.length === 1) {
-    return [0.15, 0.35, 0.55, 0.75, 0.95].map((f) => ({
-      beat: 0,
-      sec: Number(((b0.delay || 0) + b0.dur * f).toFixed(3)),
-      label: `B0 ${(f * 100).toFixed(0)}%`,
-    })).concat([{ beat: 0, sec: Number(lastSettle.toFixed(3)), label: "B0 HOLD" }]);
+function beatFracSec(beat, frac) {
+  return Number(((beat.delay || 0) + (beat.dur || 0) * frac).toFixed(3));
+}
+
+export function buildSceneCheckpoints(sc) {
+  const beats = sc.beats || [{ dur: 2, delay: 0, hold: 2 }];
+  const n = beats.length;
+  const b0 = beats[0];
+  const lastIdx = n - 1;
+  const bLast = beats[lastIdx];
+
+  if (n === 1) {
+    return [0.15, 0.35, 0.55, 0.75, 0.95]
+      .map((f) => ({ beat: 0, sec: beatFracSec(b0, f), label: `B0 ${(f * 100).toFixed(0)}%` }))
+      .concat([{ beat: 0, sec: beatHoldSec(b0, 0.35), label: "B0 HOLD", isHold: true }]);
   }
 
-  if (beats.length === 2) {
+  if (n === 2) {
     return [
-      { beat: 0, sec: Number(((b0.delay || 0) + b0.dur * 0.15).toFixed(3)), label: "B0 15%" },
-      { beat: 0, sec: Number(((b0.delay || 0) + b0.dur * 0.55).toFixed(3)), label: "B0 55%" },
-      { beat: 0, sec: Number(((b0.delay || 0) + b0.dur + 0.25).toFixed(3)), label: "B0 HOLD" },
-      { beat: 1, sec: Number(((bLast.delay || 0) + bLast.dur * 0.25).toFixed(3)), label: "B1 25%" },
-      { beat: 1, sec: Number(((bLast.delay || 0) + bLast.dur * 0.65).toFixed(3)), label: "B1 65%" },
-      { beat: 1, sec: Number(lastSettle.toFixed(3)), label: "B1 HOLD" },
+      { beat: 0, sec: beatFracSec(b0, 0.15), label: "B0 15%" },
+      { beat: 0, sec: beatFracSec(b0, 0.55), label: "B0 55%" },
+      { beat: 0, sec: beatHoldSec(b0, 0.25), label: "B0 HOLD", isHold: true },
+      { beat: 1, sec: beatFracSec(bLast, 0.25), label: "B1 25%" },
+      { beat: 1, sec: beatFracSec(bLast, 0.65), label: "B1 65%" },
+      { beat: 1, sec: beatHoldSec(bLast, 0.35), label: "B1 HOLD", isHold: true },
     ];
   }
 
-  const midIdx = Math.floor(beats.length / 2);
-  const bMid = beats[midIdx];
-  return [
-    { beat: 0, sec: Number(((b0.delay || 0) + b0.dur * 0.25).toFixed(3)), label: "B0 25%" },
-    { beat: 0, sec: Number(((b0.delay || 0) + b0.dur + 0.2).toFixed(3)), label: "B0 HOLD" },
-    { beat: midIdx, sec: Number(((bMid.delay || 0) + bMid.dur * 0.6).toFixed(3)), label: `B${midIdx} 60%` },
-    { beat: lastIdx, sec: Number(((bLast.delay || 0) + bLast.dur * 0.25).toFixed(3)), label: `B${lastIdx} 25%` },
-    { beat: lastIdx, sec: Number(((bLast.delay || 0) + bLast.dur * 0.65).toFixed(3)), label: `B${lastIdx} 65%` },
-    { beat: lastIdx, sec: Number(lastSettle.toFixed(3)), label: `B${lastIdx} HOLD` },
-  ];
+  if (n === 3) {
+    return [
+      { beat: 0, sec: beatFracSec(b0, 0.25), label: "B0 25%" },
+      { beat: 0, sec: beatHoldSec(b0, 0.2), label: "B0 HOLD", isHold: true },
+      { beat: 1, sec: beatFracSec(beats[1], 0.45), label: "B1 45%" },
+      { beat: 1, sec: beatHoldSec(beats[1], 0.2), label: "B1 HOLD", isHold: true },
+      { beat: 2, sec: beatFracSec(bLast, 0.45), label: "B2 45%" },
+      { beat: 2, sec: beatHoldSec(bLast, 0.35), label: "B2 HOLD", isHold: true },
+    ];
+  }
+
+  if (n === 4) {
+    return [
+      { beat: 0, sec: beatFracSec(b0, 0.25), label: "B0 25%" },
+      { beat: 0, sec: beatHoldSec(b0, 0.2), label: "B0 HOLD", isHold: true },
+      { beat: 1, sec: beatHoldSec(beats[1], 0.2), label: "B1 HOLD", isHold: true },
+      { beat: 2, sec: beatHoldSec(beats[2], 0.2), label: "B2 HOLD", isHold: true },
+      { beat: 3, sec: beatFracSec(bLast, 0.45), label: "B3 45%" },
+      { beat: 3, sec: beatHoldSec(bLast, 0.35), label: "B3 HOLD", isHold: true },
+    ];
+  }
+
+  const out = [{ beat: 0, sec: beatFracSec(b0, 0.2), label: "B0 20%" }];
+  for (let slot = 1; slot <= 4; slot++) {
+    const bIdx = Math.min(lastIdx - 1, Math.round(((slot - 1) / 3) * (lastIdx - 1)));
+    out.push({ beat: bIdx, sec: beatHoldSec(beats[bIdx], 0.2), label: `B${bIdx} HOLD`, isHold: true });
+  }
+  out.push({ beat: lastIdx, sec: beatHoldSec(bLast, 0.35), label: `B${lastIdx} HOLD`, isHold: true });
+  return out;
+}
+
+/**
+ * Multi-beat high-resolution evolution sheet layout (`scene-*-evo.png`).
+ * Preserves 2x2 (1280x720) for 1–4 beat scenes (showing every beat's settled payoff
+ * for 3- and 4-beat proof ladders) and expands to 3x2 (1920x720) for 5+ beat scenes.
+ */
+export function buildEvoPlan(sc) {
+  const beats = sc.beats || [{ dur: 2, delay: 0, hold: 2 }];
+  const n = beats.length;
+  if (n === 1) {
+    const b0 = beats[0];
+    return {
+      cols: 2,
+      rows: 2,
+      cellW: 640,
+      cellH: 360,
+      checkpoints: [
+        { beat: 0, sec: beatFracSec(b0, 0.15), label: "B0 15%" },
+        { beat: 0, sec: beatFracSec(b0, 0.55), label: "B0 55%" },
+        { beat: 0, sec: beatFracSec(b0, 0.85), label: "B0 85%" },
+        { beat: 0, sec: beatHoldSec(b0, 0.35), label: "B0 HOLD", isHold: true },
+      ],
+    };
+  }
+  if (n === 2) {
+    return {
+      cols: 2,
+      rows: 2,
+      cellW: 640,
+      cellH: 360,
+      checkpoints: [
+        { beat: 0, sec: beatFracSec(beats[0], 0.15), label: "B0 15%" },
+        { beat: 0, sec: beatHoldSec(beats[0], 0.25), label: "B0 HOLD", isHold: true },
+        { beat: 1, sec: beatFracSec(beats[1], 0.25), label: "B1 25%" },
+        { beat: 1, sec: beatHoldSec(beats[1], 0.35), label: "B1 HOLD", isHold: true },
+      ],
+    };
+  }
+  if (n === 3) {
+    return {
+      cols: 2,
+      rows: 2,
+      cellW: 640,
+      cellH: 360,
+      checkpoints: [
+        { beat: 0, sec: beatFracSec(beats[0], 0.2), label: "B0 20%" },
+        { beat: 0, sec: beatHoldSec(beats[0], 0.25), label: "B0 HOLD", isHold: true },
+        { beat: 1, sec: beatHoldSec(beats[1], 0.25), label: "B1 HOLD", isHold: true },
+        { beat: 2, sec: beatHoldSec(beats[2], 0.35), label: "B2 HOLD", isHold: true },
+      ],
+    };
+  }
+  if (n === 4) {
+    return {
+      cols: 2,
+      rows: 2,
+      cellW: 640,
+      cellH: 360,
+      checkpoints: beats.map((b, idx) => ({
+        beat: idx,
+        sec: beatHoldSec(b, idx === n - 1 ? 0.35 : 0.25),
+        label: `B${idx} HOLD`,
+        isHold: true,
+      })),
+    };
+  }
+  const indices =
+    n <= 6
+      ? Array.from({ length: n }, (_, idx) => idx)
+      : Array.from({ length: 6 }, (_, s) => Math.round((s / 5) * (n - 1)));
+  return {
+    cols: 3,
+    rows: 2,
+    cellW: 640,
+    cellH: 360,
+    checkpoints: indices.map((idx) => ({
+      beat: idx,
+      sec: beatHoldSec(beats[idx], idx === n - 1 ? 0.35 : 0.25),
+      label: `B${idx} HOLD`,
+      isHold: true,
+    })),
+  };
 }
 
 /**
@@ -361,7 +474,14 @@ export async function runVerify(
         title: s.title,
         medium: s.medium || null,
         enterWith: s.enterWith || "fade",
-        beats: s.beats.map(b => ({ dur: b.dur, delay: b.delay || 0, hold: b.hold ?? 2 }))
+        notes: Array.isArray(s.notes) ? s.notes.map(n => String(n ?? "")) : [],
+        narrative: s.narrative && typeof s.narrative === "object" ? s.narrative : null,
+        beats: s.beats.map(b => ({
+          dur: b.dur,
+          delay: b.delay || 0,
+          hold: b.hold ?? 2,
+          ...(b.page !== undefined && b.page !== null ? { page: String(b.page) } : {})
+        }))
       }))
     })
     `);
@@ -403,18 +523,30 @@ export async function runVerify(
       );
       await captureScreenshot(browser.cdp, pngPath, { format: "png" });
 
-      // High-resolution 2x2 evolution quad (1280x720 total, 640x360 per frame) for motion & detail review
-      const evoIndices = [0, 2, 3, 5].filter((idx) => idx < checkpoints.length);
-      await browser.cdp.eval(`window.__deck.test.sheetBegin(2, 2, 640, 360)`);
-      for (let eIdx = 0; eIdx < evoIndices.length; eIdx++) {
-        const cp = checkpoints[evoIndices[eIdx]];
+      // Multi-beat high-resolution evolution sheet (2x2 for 1–4 beats, 3x2 for 5+ beats)
+      const evoPlan = buildEvoPlan(sc);
+      const beatScreenTexts = Array.from({ length: sc.beats.length }, () => []);
+      await browser.cdp.eval(
+        `window.__deck.test.sheetBegin(${evoPlan.cols}, ${evoPlan.rows}, ${evoPlan.cellW}, ${evoPlan.cellH})`
+      );
+      for (let eIdx = 0; eIdx < evoPlan.checkpoints.length; eIdx++) {
+        const cp = evoPlan.checkpoints[eIdx];
         await browser.cdp.eval(
           `window.__deck.test.seek(${JSON.stringify(sc.id)}, ${cp.beat}, ${cp.sec})`
         );
         await browser.cdp.eval(
           `window.__deck.test.sheetCapture(${eIdx}, ${JSON.stringify(cp.label)})`
         );
+        if (cp.isHold) {
+          const texts = await browser.cdp.eval(
+            `window.__deck.test.auditFrame ? (window.__deck.test.auditFrame().blocks || []).map(b => b.text).filter(Boolean) : []`
+          );
+          if (Array.isArray(texts) && beatScreenTexts[cp.beat]) {
+            beatScreenTexts[cp.beat] = texts;
+          }
+        }
       }
+      sc.beatScreenTexts = beatScreenTexts;
       const evoDataUrl = await browser.cdp.eval(`window.__deck.test.sheetEnd()`);
       const evoPath = path.join(
         targetDir,
@@ -558,6 +690,24 @@ export async function runVerify(
     const rhythm = analyzeDeckRhythm(scenesMeta, { registeredTransitions });
     const craft = analyzeSceneCraft(sceneAuditInputs);
     const continuity = analyzeBoundaryContinuity(boundaryAuditInputs);
+    const staticInfo = extractStaticDeckScript(absDir);
+    const narrative = analyzeDeckNarrative(scenesMeta, { scoreSummary: staticInfo.scoreSummary });
+    const scriptSheetPath = path.join(targetDir, "script-sheet.md");
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(
+      scriptSheetPath,
+      renderScriptSheetMarkdown({
+        title: staticInfo.title,
+        deckDir: absDir,
+        sourceMode: "runtime",
+        scenesMeta,
+        narrative,
+        rhythm,
+        scoreSummary: staticInfo.scoreSummary,
+        canvasTextureCount: staticInfo.canvasTextureCount,
+      }),
+      "utf8"
+    );
 
     const report = {
       deckDir: absDir,
@@ -573,8 +723,11 @@ export async function runVerify(
       warningCount: warnings.length,
       legibility: { status: legStatus, failCount: legFailCount, warnCount: legWarnCount },
       rhythm,
+      narrative,
       craft,
       continuity,
+      canvasTextureCount: staticInfo.canvasTextureCount,
+      scriptSheet: scriptSheetPath,
       errors,
       warnings,
       scenes: sceneResults,

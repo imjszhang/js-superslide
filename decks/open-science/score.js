@@ -1,87 +1,67 @@
 /**
- * Minimalist chamber acoustic-glass score for `open-science` (88 BPM, D-Lydian / Dadd9).
+ * Restrained silence-and-tension acoustic architecture for
+ * AIPOCH Open-Science Sprint 2026 (96 BPM, sparse C-minor -> Eb-major resolve).
+ *
+ * - S01 `invitation`: explicit dead silence (`null`).
+ * - S02 `vanishing`: explicit dead silence (`null`) — dry clicks & tension hum only.
+ * - S03 `capsule`: crisp dry interlocking clockwork pulse as `.science` locks together.
+ * - S04 `honesty`: stripped dry calibration ticks (zero salesmanship over benchmarks).
+ * - S05 `sprint`: silent opening bars before resolved harmonic horizon pulse.
  */
 
-const CHORDS = [
-  [50, 57, 64, 66], // Dadd9
-  [47, 54, 62, 66], // Bm7
-  [43, 50, 59, 64], // Gmaj7(add6)
-  [45, 52, 57, 64], // Asus4
-];
-
-const ARPS = [
-  [62, 66, 69, 76],
-  [62, 66, 71, 74],
-  [59, 64, 67, 74],
-  [61, 64, 69, 73],
+const LOCK_NOTES = [60, 67, 63, 70, 62, 67, 63, 72];
+const SPRINT_CHORDS = [
+  [51, 58, 65, 67], // Ebmaj9
+  [48, 55, 62, 67], // Cm9
+  [44, 51, 58, 67], // Abmaj7(13)
+  [46, 53, 60, 67], // Bb13sus4
 ];
 
 export const SCORE = {
-  bpm: 88,
-  defaultCue: "lens",
+  bpm: 96,
+  defaultCue: null,
   map: {
-    lens: "lens",
-    slits: "slits",
-    culture: "culture",
-    lattice: "lattice",
-    scale: "scale",
-    light: "light",
+    invitation: null,
+    vanishing: null,
+    capsule: "pulseLock",
+    honesty: "dryTick",
+    sprint: "horizon",
   },
   cues: {
-    lens(m, bar, t, b) {
-      const chord = CHORDS[bar % 4];
-      const arp = ARPS[bar % 4];
-      m.pad(t, chord, b * 4, 0.048, 1050);
-      m.piano(t, chord[0] + 12, b * 2.4, 0.15);
-      m.piano(t + b * 2, arp[1], b * 1.8, 0.12);
-      if (bar % 2 === 1) m.bell(t + b * 3, arp[3], 0.06, 2.4);
-    },
-
-    slits(m, bar, t, b) {
-      const arp = ARPS[bar % 4];
-      m.drone(t, 38, b * 4, 0.052, 480);
+    pulseLock(m, bar, t, b) {
+      const root = bar % 4 < 2 ? 48 : 44;
+      m.sub(t, root - 12, b * 1.8, 0.14);
       for (let i = 0; i < 4; i++) {
-        m.pluck(t + b * i, arp[i], 0.42, 0.11, 1850);
+        const n = LOCK_NOTES[(bar * 2 + i) % LOCK_NOTES.length];
+        m.pluck(t + b * i, n, 0.24, i === 0 ? 0.105 : 0.062, 1650);
+      }
+      if (bar % 2 === 1) {
+        m.bell(t + b * 2.5, 79, 0.036, 1.9);
       }
     },
 
-    culture(m, bar, t, b) {
-      const chord = CHORDS[bar % 4];
-      const arp = ARPS[bar % 4];
-      m.pad(t, chord, b * 4, 0.055, 1300);
-      m.sub(t, chord[0] - 12, b * 2.2, 0.16);
-      for (let i = 0; i < 8; i++) {
-        const note = arp[i % 4] + (i >= 4 ? 12 : 0);
-        m.pluck(t + b * 0.5 * i, note, 0.34, i % 2 === 0 ? 0.12 : 0.075, 2250);
+    dryTick(m, bar, t, b) {
+      m.hat(t, 0.025, 0.018);
+      m.hat(t + b * 2, 0.02, 0.015);
+      if (bar % 2 === 0) {
+        m.sub(t, 36, b * 1.1, 0.085);
+        m.pluck(t + b, 60, 0.16, 0.048, 1100);
+      } else {
+        m.pluck(t + b * 3, 58, 0.16, 0.042, 950);
       }
     },
 
-    lattice(m, bar, t, b) {
-      const chord = CHORDS[bar % 4];
-      const arp = ARPS[bar % 4];
-      m.pad(t, chord, b * 4, 0.062, 1550);
-      m.sub(t, chord[0] - 12, b * 3.5, 0.19);
-      m.piano(t, chord[1], b * 1.8, 0.15);
-      m.piano(t + b * 1.5, arp[2], b * 1.5, 0.13);
-      m.bell(t + b * 2, arp[3], 0.072, 2.8);
-      m.pluck(t + b * 3, arp[0] + 12, 0.5, 0.11, 2550);
-    },
-
-    scale(m, bar, t, b) {
-      const chord = CHORDS[bar % 4];
-      const arp = ARPS[bar % 4];
-      m.pad(t, chord, b * 4, 0.05, 1200);
-      m.piano(t, chord[0] + 12, b * 2.4, 0.16);
-      m.marimba(t + b, arp[1], 0.12);
-      m.marimba(t + b * 2.5, arp[2], 0.1);
-    },
-
-    light(m, bar, t, b) {
-      const chord = CHORDS[0];
-      m.pad(t, chord, b * 4, 0.052, 1180);
-      m.piano(t, 50, b * 3.4, 0.16);
-      m.piano(t + b * 1.5, 66, b * 2.5, 0.12);
-      if (bar % 2 === 0) m.bell(t + b * 2.5, 74, 0.065, 3.2);
+    horizon(m, bar, t, b, ctx) {
+      const localBar = ctx?.localBar ?? bar;
+      if (localBar < 3) return;
+      const chord = SPRINT_CHORDS[(localBar - 3) % 4];
+      const swell = Math.min(1, (localBar - 2) / 2);
+      m.pad(t, chord, b * 4, 0.048 * swell, 1450);
+      m.piano(t, chord[0] + 12, b * 2.8, 0.14 * swell);
+      m.piano(t + b * 2, chord[2] + 12, b * 2.2, 0.105 * swell);
+      if (localBar % 2 === 1) {
+        m.bell(t + b * 3, chord[3] + 12, 0.048 * swell, 2.8);
+      }
     },
   },
 };

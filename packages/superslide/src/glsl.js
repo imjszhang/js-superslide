@@ -72,6 +72,76 @@ float softRectShadow(vec2 uv, vec2 center, vec2 halfExt, float feather) {
   float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
   return 1.0 - smoothstep(0.0, max(1e-4, feather), d);
 }
+vec3 studioEnvRadiance(
+  vec3 rd, float rough, vec3 sunDir, vec3 sunCol, vec3 skyCol, vec3 groundCol, vec3 rimCol, float style
+) {
+  vec3 d = normalize(rd);
+  float elev = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 horiz = mix(skyCol, sunCol * 0.42, 0.24) * 1.15;
+  vec3 skyGrad = d.y >= 0.0
+    ? mix(horiz, skyCol, pow(clamp(d.y, 0.0, 1.0), mix(0.55, 1.1, rough)))
+    : mix(horiz * 0.65, groundCol, pow(clamp(-d.y, 0.0, 1.0), 0.65));
+  float mu = max(dot(d, normalize(sunDir)), 0.0);
+  float sunExp = mix(96.0, 4.0, rough * rough);
+  vec3 sunLobe = sunCol * pow(mu, sunExp) * mix(0.45, 0.08, rough);
+  if (style < 0.5) {
+    return mix(skyGrad + sunLobe, mix(groundCol, skyCol, elev), rough * 0.48);
+  }
+  float sharpEdge = mix(0.03, 0.34, rough * rough);
+  if (style < 1.5) {
+    // Darkroom softbox strips + negative-fill dark equator for razor specular contrast
+    vec3 baseCol = mix(groundCol * 0.42, skyCol * 0.16, elev);
+    float topStrip = smoothstep(0.42 - sharpEdge, 0.54 + sharpEdge, d.y) * smoothstep(0.75 + sharpEdge, 0.15, abs(d.x));
+    float leftRimStrip = (1.0 - smoothstep(0.12 - sharpEdge * 0.4, 0.22 + sharpEdge, abs(d.x + 0.68))) * smoothstep(-0.25, 0.20, d.y);
+    float rightKeyStrip = (1.0 - smoothstep(0.10 - sharpEdge * 0.4, 0.20 + sharpEdge, abs(d.x - 0.72))) * (1.0 - smoothstep(0.18, 0.36 + sharpEdge, abs(d.y - 0.16)));
+    float negFill = mix(0.24, 1.0, smoothstep(0.01, 0.16 + sharpEdge, abs(d.y - 0.01)));
+    vec3 col = baseCol * negFill
+      + mix(vec3(1.0), sunCol, 0.38) * topStrip * mix(1.35, 0.28, rough)
+      + rimCol * leftRimStrip * mix(1.55, 0.32, rough)
+      + sunCol * rightKeyStrip * mix(1.25, 0.24, rough)
+      + sunLobe * 0.85;
+    return max(col, vec3(0.0));
+  }
+  if (style < 2.5) {
+    // High-key studio cyclorama softbox + twin side reflectors + floor bounce
+    float ceilBox = smoothstep(0.32 - sharpEdge, 0.48 + sharpEdge, d.y);
+    float sideCards = 1.0 - smoothstep(0.16 - sharpEdge * 0.4, 0.30 + sharpEdge, abs(abs(d.x) - 0.78));
+    vec3 col = mix(groundCol * 0.85, skyCol * 0.48, elev)
+      + (skyCol + vec3(0.45)) * ceilBox * mix(1.45, 0.42, rough)
+      + mix(rimCol, sunCol, d.x * 0.5 + 0.5) * sideCards * mix(1.10, 0.26, rough)
+      + sunLobe;
+    return max(col, vec3(0.0));
+  }
+  // Architectural mullioned window daylight
+  float winPaneX = smoothstep(0.04, 0.08 + sharpEdge, abs(fract(d.x * 3.5) - 0.5));
+  float winPaneY = smoothstep(0.04, 0.08 + sharpEdge, abs(fract(d.y * 2.5) - 0.5));
+  float winMask = smoothstep(0.30 + sharpEdge, 0.05, abs(d.x - 0.52)) * smoothstep(-0.08, 0.15, d.y) * smoothstep(0.76, 0.42, d.y);
+  vec3 col = mix(groundCol * 0.5, skyCol * 0.28, elev)
+    + sunCol * winMask * winPaneX * winPaneY * mix(1.85, 0.36, rough)
+    + rimCol * smoothstep(-0.2, -0.7, d.x) * 0.35
+    + sunLobe * 0.65;
+  return max(col, vec3(0.0));
+}
+vec3 refractBack(
+  sampler2D backTex, sampler2D blurTex, vec2 screenUv, vec3 viewN,
+  float strength, float dispersion, float frost
+) {
+  vec2 nOff = viewN.xy * strength;
+  vec2 uvR = clamp(screenUv - nOff * (1.0 + dispersion), 0.002, 0.998);
+  vec2 uvG = clamp(screenUv - nOff, 0.002, 0.998);
+  vec2 uvB = clamp(screenUv - nOff * (1.0 - dispersion), 0.002, 0.998);
+  vec3 sharpCol = vec3(
+    texture(backTex, uvR).r,
+    texture(backTex, uvG).g,
+    texture(backTex, uvB).b
+  );
+  vec3 blurCol = vec3(
+    texture(blurTex, uvR).r,
+    texture(blurTex, uvG).g,
+    texture(blurTex, uvB).b
+  );
+  return mix(sharpCol, blurCol, clamp(frost, 0.0, 1.0));
+}
 `;
 
 export const GLSL_ATMOS = `
@@ -530,4 +600,139 @@ in vec2 vUv;
 out vec4 o;
 uniform vec2 uRes;
 uniform float uTime;
+`;
+
+/**
+ * Style-neutral, non-emissive tactile physical surface shaders (GLSL 300 es, self-contained).
+ * Internal helpers use the \`_mt\` prefix so this chunk combines cleanly with any other GLSL_* chunk.
+ */
+export const GLSL_MATERIALS = `
+float _mtHash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float _mtNoise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(
+    mix(_mtHash21(i), _mtHash21(i + vec2(1.0, 0.0)), u.x),
+    mix(_mtHash21(i + vec2(0.0, 1.0)), _mtHash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+float _mtFbm2(vec2 p, int oct) {
+  float s = 0.0, a = 0.5;
+  mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 6; i++) {
+    if (i >= oct) break;
+    s += a * _mtNoise2(p);
+    p = r * p * 2.04 + vec2(13.7, 29.3);
+    a *= 0.5;
+  }
+  return s;
+}
+vec3 _mtBump(vec3 N, vec2 grad, float strength) {
+  vec3 n = normalize(N);
+  vec3 up = abs(n.y) < 0.985 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 T = normalize(cross(up, n));
+  vec3 B = cross(n, T);
+  return normalize(n - (T * grad.x + B * grad.y) * strength);
+}
+void surfPaper(vec2 uv, vec3 baseTint, vec3 N, out vec3 albedo, out float rough, out vec3 outN) {
+  float pulp = _mtFbm2(uv * 3.8, 4) - 0.5;
+  float laidH = _mtNoise2(vec2(uv.x * 46.0 + pulp * 2.4, uv.y * 10.5)) - 0.5;
+  float laidV = _mtNoise2(vec2(uv.x * 11.0, uv.y * 44.0 - pulp * 2.2)) - 0.5;
+  float tooth = _mtNoise2(uv * 96.0) - 0.5;
+  float h = pulp * 0.42 + laidH * 0.24 + laidV * 0.20 + tooth * 0.14;
+  float speck = smoothstep(0.84, 0.96, _mtNoise2(uv * 130.0)) * -0.045;
+  albedo = max(baseTint * (1.0 + h * 0.13 + speck), vec3(0.01));
+  rough = clamp(0.85 - tooth * 0.06 + pulp * 0.05, 0.74, 0.96);
+  vec2 g = vec2(dFdx(h), dFdy(h)) * 6.0;
+  outN = _mtBump(N, clamp(g, vec2(-0.14), vec2(0.14)), 0.08);
+}
+void surfWood(vec2 p, vec3 lightTint, vec3 darkTint, float plankWidth, vec3 N, out vec3 albedo, out float rough, out vec3 outN) {
+  float pw = max(plankWidth, 0.05);
+  float row = floor(p.y / pw);
+  float localY = fract(p.y / pw);
+  float stagger = _mtHash21(vec2(row, 1.7)) * 3.7;
+  float px = p.x + stagger;
+  float plankCol = floor(px / (pw * 6.2));
+  float localX = fract(px / (pw * 6.2));
+  float plankSeed = _mtHash21(vec2(row * 13.1, plankCol * 7.3));
+
+  vec2 gp = vec2(px * 0.72, p.y * 5.4 + plankSeed * 19.0);
+  float warp = _mtFbm2(vec2(gp.x * 0.65, gp.y * 0.25), 3) * 2.3;
+  float ringPhase = gp.y * 1.45 + warp + sin(gp.x * 1.1 + plankSeed * 6.283) * 0.65;
+  float grainRing = 0.5 + 0.5 * sin(ringPhase * 3.14159265);
+  grainRing = pow(grainRing, 1.55);
+  float pores = _mtNoise2(vec2(px * 18.0, p.y * 72.0));
+  float poreDip = smoothstep(0.76, 0.92, pores) * 0.16;
+  float fine = _mtNoise2(vec2(px * 10.0, p.y * 46.0)) - 0.5;
+
+  float fwY = max(fwidth(p.y / pw), 1e-4);
+  float fwX = max(fwidth(px / (pw * 6.2)), 1e-4);
+  float seamY = 1.0 - smoothstep(0.008, 0.008 + fwY * 1.6, min(localY, 1.0 - localY));
+  float seamX = 1.0 - smoothstep(0.002, 0.002 + fwX * 1.4, min(localX, 1.0 - localX));
+  float seam = max(seamY, seamX * 0.75);
+
+  vec3 tone = mix(lightTint, darkTint, clamp(grainRing * 0.68 + fine * 0.18 + plankSeed * 0.22, 0.0, 1.0));
+  tone *= (0.91 + plankSeed * 0.16) * (1.0 - poreDip) * (1.0 - seam * 0.58);
+  albedo = max(tone, vec3(0.005));
+  rough = clamp(0.38 + grainRing * 0.12 + poreDip * 0.28 + seam * 0.42 + fine * 0.06, 0.22, 0.95);
+
+  float h = grainRing * 0.35 - poreDip * 0.35 - seam * 1.15 + fine * 0.10;
+  vec2 g = vec2(dFdx(h), dFdy(h)) * 5.0;
+  outN = _mtBump(N, clamp(g, vec2(-0.18), vec2(0.18)), 0.10);
+}
+void surfPlaster(vec3 wp, vec3 baseTint, vec3 N, out vec3 albedo, out float rough, out vec3 outN) {
+  vec3 w = pow(abs(normalize(N)) + 1e-4, vec3(4.0));
+  w /= (w.x + w.y + w.z);
+  vec2 uvT = w.x > w.y && w.x > w.z ? wp.yz : (w.y > w.z ? wp.xz : wp.xy);
+  float trowelA = _mtFbm2(uvT * 0.95 + vec2(1.4, -0.7), 4) - 0.5;
+  float trowelB = _mtFbm2(vec2(uvT.x * 2.8 + trowelA * 1.1, uvT.y * 1.7), 3) - 0.5;
+  float sand = _mtNoise2(uvT * 42.0) - 0.5;
+  float pit = smoothstep(0.84, 0.95, _mtNoise2(uvT * 26.0)) * -0.065;
+  float h = trowelA * 0.55 + trowelB * 0.32 + sand * 0.13 + pit;
+  albedo = max(baseTint * (1.0 + h * 0.14), vec3(0.01));
+  rough = clamp(0.84 + trowelA * 0.08 - sand * 0.05, 0.72, 0.96);
+  vec2 g = vec2(dFdx(h), dFdy(h)) * 14.0;
+  outN = _mtBump(N, clamp(g, vec2(-0.35), vec2(0.35)), 0.18);
+}
+void surfStone(vec2 p, vec3 baseTint, vec2 tileSize, vec3 N, out vec3 albedo, out float rough, out vec3 outN) {
+  vec2 ts = max(tileSize, vec2(0.08));
+  vec2 gp = p / ts;
+  gp.x += mod(floor(gp.y), 2.0) * 0.5;
+  vec2 cell = floor(gp);
+  vec2 f = fract(gp);
+  float cRand = _mtHash21(cell);
+  float fw = max(length(fwidth(p)) * 0.9, 0.006);
+  float edge = min(min(f.x, 1.0 - f.x) * ts.x, min(f.y, 1.0 - f.y) * ts.y);
+  float seam = 1.0 - smoothstep(0.005, 0.005 + fw + 0.012, edge);
+  float strata = _mtFbm2(vec2(p.x * 0.55 + cRand * 4.1, p.y * 3.4 + _mtNoise2(p * 1.5) * 0.4), 4) - 0.5;
+  float pores = smoothstep(0.70, 0.88, _mtNoise2(vec2(p.x * 13.0, p.y * 31.0))) * 0.15;
+  float micro = _mtNoise2(p * 24.0) - 0.5;
+  float shade = 0.94 + (cRand - 0.5) * 0.10 + strata * 0.22 - pores + micro * 0.06 - seam * 0.34;
+  albedo = max(baseTint * shade, vec3(0.01));
+  rough = clamp(0.50 - strata * 0.10 + pores * 0.38 + seam * 0.34, 0.28, 0.95);
+  float h = strata * 0.4 - pores * 0.9 - seam * 1.2 + micro * 0.2;
+  vec2 g = vec2(dFdx(h), dFdy(h)) * 12.0;
+  outN = _mtBump(N, clamp(g, vec2(-0.40), vec2(0.40)), 0.20);
+}
+void surfBrushedMetal(vec2 p, vec3 baseTint, vec2 stretch, vec3 N, out vec3 albedo, out float rough, out float metal, out vec3 outN) {
+  float w = _mtFbm2(p * 1.8, 3) * 0.18;
+  float fine = _mtNoise2(vec2(p.x * stretch.x + w, p.y * stretch.y - w)) - 0.5;
+  float micro = _mtNoise2(vec2(p.x * stretch.x * 3.2, p.y * stretch.y * 2.1 + w * 1.4)) - 0.5;
+  float streak = fine * 0.68 + micro * 0.32;
+  albedo = max(baseTint * (1.0 + streak * 0.16), vec3(0.01));
+  rough = clamp(0.22 - streak * 0.09, 0.10, 0.55);
+  metal = 0.92;
+  vec2 g = vec2(dFdx(streak), dFdy(streak)) * 8.0;
+  outN = _mtBump(N, clamp(g, vec2(-0.25), vec2(0.25)), 0.10);
+}
+vec3 surfFilmTint(vec3 col, vec3 shadowTint, vec3 highlightTint) {
+  float lum = dot(max(col, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+  float hi = smoothstep(0.18, 0.85, lum);
+  return col * mix(shadowTint, highlightTint, hi);
+}
 `;

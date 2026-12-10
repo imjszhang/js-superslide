@@ -4,10 +4,14 @@
  *
  * Commands:
  *   superslide dev <deckDir> [--port 4173]
- *   superslide build <deckDir> [--out dist/deck.html] [--thumbs] [--no-minify]
- *   superslide capture <deckDir> [--out <deckDir>/assets]
- *   superslide verify <deckDir> [--out <dir>] [--width 1280] [--height 720]
+ *   superslide build <deckDir> [--out dist/deck.html] [--thumbs] [--no-minify] [--gpu]
+ *   superslide capture <deckDir> [--out <deckDir>/assets] [--gpu]
+ *   superslide verify <deckDir> [--out <dir>] [--width 1280] [--height 720] [--gpu] [--previz] [--strict]
+ *   superslide script <deckDir> [--out path]
+ *   superslide subset-fonts <deckDir> [--write]
  *   superslide export <deckDir> [--out dist/deck.mp4] [--width 1920] [--height 1080] [--fps 30]
+ *   superslide verify-video <video.mp4> [--out report.json] [--max-peak-db -1.3]
+ *   superslide theme-from-image <image> [--mode auto|dark|light] [--name myTheme] [--out theme.js|theme.json]
  *   superslide new <deckName>
  */
 
@@ -19,6 +23,7 @@ import { startDevServer } from "./dev-server.js";
 import { runCapture, runVerify } from "./headless.js";
 import { runExport } from "./export.js";
 import { runVerifyVideo, formatVideoOracleReport } from "./oracle.js";
+import { extractStaticDeckScript, renderScriptSheetMarkdown } from "./script-sheet.js";
 import { runThemeFromImage } from "./theme.js";
 
 const [, , cmd, ...rest] = process.argv;
@@ -68,7 +73,9 @@ Usage:
   node cli/superslide.js dev <deckDir> [--port 4173]
   node cli/superslide.js build <deckDir> [--out dist/deck.html] [--thumbs] [--no-minify] [--gpu]
   node cli/superslide.js capture <deckDir> [--out <deckDir>/assets] [--gpu]
-  node cli/superslide.js verify <deckDir> [--out <dir>] [--width 1280] [--height 720] [--gpu] [--strict]
+  node cli/superslide.js verify <deckDir> [--out <dir>] [--width 1280] [--height 720] [--gpu] [--previz] [--strict]
+  node cli/superslide.js script <deckDir> [--out path]
+  node cli/superslide.js subset-fonts <deckDir> [--write]
   node cli/superslide.js export <deckDir> [--out dist/deck.mp4] [--width 1920] [--height 1080] [--fps 30] [--crf 17] [--gpu] [--shutter 180] [--samples 6] [--no-adaptive] [--frame-format png|jpeg] [--jpeg-quality 92] [--workers 1] [--verify] [--max-peak-db -1.3]
   node cli/superslide.js verify-video <video.mp4> [--out report.json] [--max-peak-db -1.3]
   node cli/superslide.js theme-from-image <image> [--mode auto|dark|light] [--name myTheme] [--out theme.js|theme.json]
@@ -94,15 +101,27 @@ function scaffoldNewDeck(name) {
   );
 
   fs.writeFileSync(
-    path.join(dir, "director-bible.md"),
-    `# Director Bible — ${name}
+    path.join(dir, "plan.md"),
+    `# Plan — ${name} (Stage 1)
 
-## 1. Physical Medium & Lighting
-- **World Medium**: Sculpted obsidian glass & warm brass studio stage (\`ctx.stage({ ibl: "darkfield" })\`)
-- **Color & Polarity**: Deep slate (\`#090d12\`) -> warm amber accents (\`#f59e0b\`)
+## 1. Subject & Delivery Mode
+- **Entity / Sources**: (URL, repo, paper, event date, official brand assets — never invent specs or counts)
+- **Audience & CTA**: (Who watches, what action should follow)
+- **Delivery Mode**: \`standalone\` | \`keynote\`
 
-## 2. One-Take Transition Graph
-- \`cover\` -> \`stage\`: \`surface-peel\` (\`createSurfaceTransition\` 3D lit sheet peel with cast shadow)
+## 2. Fact Boundary (Do-Not-Invent List)
+- Verified facts: ...
+- Explicit omissions / caveats: ...
+
+## 3. 30-Second Bare Screen-Copy Read-Through (No Visuals, No \`notes[]\`)
+1. **OPEN** \`cover\`: "..."
+2. **-> BUT / THEREFORE** \`stage\`: "..."
+
+## 4. Scene Visual Concept Table (Cinema v2.5 · Zero 3D Text Plaques)
+| # | Id | Medium / Polarity | Beats | Physical / Optical Proof Mechanic (0 \`CanvasTexture\` plaques) | Transition In | Spoken \`notes[]\` + Silence Cue |
+|---|---|---|---|---|---|---|
+| 1 | \`cover\` | \`world\` / \`dark\` | 2 | Custom GLSL optical horizon field (\`ibl: "none"\`) | \`fade\` | ... |
+| 2 | \`stage\` | \`architectural\` / \`light\` | 3 | Raking directional cast shadow monolith + FocusMarker | \`surface-peel\` | ... |
 `
   );
 
@@ -498,6 +517,29 @@ async function main() {
     return;
   }
 
+  if (cmd === "script") {
+    const targetDir = path.resolve(pos[0] || "decks/showcase");
+    const info = extractStaticDeckScript(targetDir);
+    const md = renderScriptSheetMarkdown({
+      title: info.title,
+      deckDir: info.deckDir,
+      sourceMode: "static",
+      scenesMeta: info.scenesMeta,
+      narrative: info.narrative,
+      scoreSummary: info.scoreSummary,
+      canvasTextureCount: info.canvasTextureCount,
+    });
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, md, "utf8");
+      console.log(`Wrote script sheet: ${outPath}`);
+    } else {
+      console.log(md);
+    }
+    return;
+  }
+
   if (cmd === "build") {
     if (flags.thumbs) {
       console.log("Capturing thumbnails via headless Chrome...");
@@ -532,6 +574,9 @@ async function main() {
     const modeLabel = report.previz ? "PREVIZ " : "";
     console.log(`\nSuperSlide ${modeLabel}Verification Report (${report.passed ? "PASS" : "FAIL"})`);
     console.log(`Report JSON: ${reportPath}`);
+    if (report.scriptSheet) {
+      console.log(`Script sheet: ${report.scriptSheet}`);
+    }
     if (report.glRenderer) {
       console.log(`Renderer: ${report.glRenderer} (mode=${report.gpu ? "gpu" : "auto"})`);
     }
@@ -586,6 +631,15 @@ async function main() {
       );
       for (const w of r.warnings) console.log(`  [WARN] ${w}`);
     }
+    if (report.narrative) {
+      const nv = report.narrative;
+      console.log(
+        `\nNarrative [${nv.status}]: beats=${nv.beatCounts.join("/")} · durRatio=${nv.durationRatio ?? "n/a"}x · notes=${nv.notedBeats}/${nv.totalBeats} · stageCues=${nv.stageDirectionCount}`
+      );
+      for (const iss of nv.issues) {
+        console.log(`  [${iss.level}] ${iss.code}: ${iss.detail}`);
+      }
+    }
     if (report.craft) {
       console.log(`\nCraft [${report.craft.status}]:`);
       for (const w of report.craft.warnings) console.log(`  [WARN] ${w}`);
@@ -598,6 +652,10 @@ async function main() {
       for (const iss of c.issues) {
         console.log(`  [${iss.level}] ${iss.boundary} (${iss.transition}) ${iss.code}: ${iss.detail}`);
       }
+    }
+    if (typeof report.canvasTextureCount === "number" && report.canvasTextureCount > 0) {
+      const plaqueWarn = report.canvasTextureCount > 8 ? " [WARN: > 8, watch for VETO-PLAQUE]" : "";
+      console.log(`\n3D CanvasTexture calls: ${report.canvasTextureCount}${plaqueWarn}`);
     }
     if (!report.passed) {
       if (report.errors.length) {

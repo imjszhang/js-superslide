@@ -1,4 +1,4 @@
-# SuperSlide Cinema v2 Craft Standards & Anchored Rubric
+# SuperSlide Cinema v2.5 Craft Standards & Anchored Rubric
 
 These standards replace one-size-fits-all 3D diorama checklists with **medium-aware art direction**, **unified physical rendering**, and **anchored side-by-side visual evaluation**.
 
@@ -19,18 +19,18 @@ Declare `medium` directly on each scene definition (`export const myScene = { id
 
 ---
 
-## 2. Cinema v2 Unified Rendering Cookbooks
+## 2. Cinema v2.5 Unified Rendering Cookbooks
 
 ### A. Unified Shadow + SSAO + High-Density Instanced World (Zero Boilerplate)
 ```js
 import * as THREE from "three";
-import { GLSL_ATMOS, GLSL_MATH, createInstancedField, seededRandom } from "superslide";
+import { GLSL_MATH, createInstancedField, seededRandom } from "superslide";
 
 const stage = ctx.stage({
   fov: 34,
   near: 0.25,
   far: 240,
-  ibl: "void",
+  ibl: "none", // stage.material() uses analytic _smEnvRadiance; skip PMREM baking
   shadow: { size: 2048, extent: 32, near: 1, far: 120, dir: [0.65, 0.36, -0.68], dist: 48, bias: 0.0007, radius: 2.0 },
   fog: { color: 0xc9d4df, density: 0.011 },
   samples: 4,
@@ -45,17 +45,20 @@ stage.setLight({
   rim: [0.95, 0.80, 0.62],
 });
 
+const uReveal = { value: 0 };
+const DISPLACE_GLSL = `
+  vInst = aInstA;
+  float rise = clamp((uReveal - aInstA.w * 0.55) / 0.45, 0.0, 1.0);
+  pos.y *= mix(0.05, 1.0, rise * rise * (3.0 - 2.0 * rise));
+`;
+
 const mat = stage.material({
   instanced: true,
   attributes: "in vec4 aInstA;",
   varyings: "out vec4 vInst;",
   extraFrag: GLSL_MATH,
-  uniforms: { uReveal: 0 },
-  displace: `
-    vInst = aInstA;
-    float rise = clamp((uReveal - aInstA.w * 0.55) / 0.45, 0.0, 1.0);
-    pos.y *= mix(0.05, 1.0, rise * rise * (3.0 - 2.0 * rise));
-  `,
+  uniforms: { uReveal },
+  displace: DISPLACE_GLSL,
   surface: `
     float grain = mTriplanarFbm(vWorld, vNormal, 0.45);
     float fine = mNoise3(vWorld * 5.2);
@@ -67,6 +70,23 @@ const mat = stage.material({
   `,
 });
 
+// Vertex-displaced instanced meshes must write matching depth in BOTH shadow & camera depth passes:
+const cityDepthMat = new THREE.RawShaderMaterial({
+  glslVersion: THREE.GLSL3,
+  uniforms: { uReveal },
+  vertexShader: `precision highp float;
+    in vec3 position; in mat4 instanceMatrix; in vec4 aInstA;
+    uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
+    uniform float uReveal;
+    out vec4 vInst;
+    void main() {
+      vec3 pos = position;
+      ${DISPLACE_GLSL}
+      gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(pos, 1.0);
+    }`,
+  fragmentShader: `precision highp float; out vec4 o; void main() { o = vec4(1.0); }`,
+});
+
 const rng = seededRandom(17);
 const unit = new THREE.BoxGeometry(1, 1, 1);
 unit.translate(0, 0.5, 0);
@@ -75,11 +95,22 @@ const city = createInstancedField(unit, mat, 1800, (i, c, api) => {
   const z = (rng() - 0.5) * 84;
   api.pos(x, 0, z).scale(0.6 + rng() * 1.6, 0.8 + Math.pow(rng(), 2.8) * 14, 0.6 + rng() * 1.6).attr("aInstA", c, rng(), rng(), 0, rng());
 });
+city.userData.customDepth = true;
 stage.add(city);
 
 // Inside render(out, s):
+const drawCityDepth = (targetRt, cam) => {
+  const prev = city.material;
+  city.material = cityDepthMat;
+  try {
+    ctx.gfx.draw(city, cam, targetRt, { clear: false, clearDepth: false });
+  } finally {
+    city.material = prev;
+  }
+};
 stage.render(out, s, {
   bgPass: skyPass,
+  onCustomDepth: drawCityDepth,
   post: { ao: 0.62, aoRadius: 1.4, aoBias: 0.07, exposure: 1.04, bloom: 0.24, threshold: 0.96, halation: 0.28, tone: "agx", aa: "fxaa", contrast: 1.08, vignette: 0.18, grain: 0.016 },
 });
 ```
@@ -121,13 +152,17 @@ export const depthThreshold = createDepthTransition({
 
 | Code | What It Catches | Gate Action |
 |---|---|---|
-| `STATIC_WALLPAPER` | Tiny uniform camera drift with `endToEndDiff < 0.085` and 4×4 `peakCellDiff < 0.17` | Redesign temporal arc at Stage 2 `--previz` |
+| `STATIC_WALLPAPER` | Tiny uniform camera drift with `endToEndDiff < 0.085` and 4×4 `peakCellDiff < 0.17` | Redesign temporal arc in Stage 2/3 (`--previz` if blocking) |
 | `MEDIUM_MONOTONY` | 3+ consecutive scenes locked in identical `(medium, polarity, quietRatio)` bucket | Re-sequence polarity, breathing room, or visual medium |
 | `FLAT_LIGHTING` | Low-contrast overcast frame (`lumaStd < 0.135` or `p05..p95 < 0.42`; exempts crisp `medium: "graphic"` with `dynamicRange ≥ 0.55`) | Increase raking key/shadow split & tone curve |
 | `PALETTE_MONOTONY` | 3+ consecutive chromatic scenes within `40°` hue and `0.25` luma | Shift light temperature / spectral polarity |
 | `FLAT_GHOST_TRANSITION` | At `p = 0.50`, `> 36%` of changed pixels sit on a flat linear crossfade band between A and B | Switch to `createLiveTransition`, crisp `createDepthTransition`, or hard-occluded 3D carrier |
 | `SEAM_POP_IN / OUT` | Discontinuity `> 0.14` at transition entry (`0.02`) or exit (`0.98`) | Hard FAIL in `--strict` mode; align exit/enter states |
 | `PROSE_OVERLOAD / FLAT_TYPE_SCALE / PPT_SPLIT_MONOTONY` | Slide prose (`> 65` chars or `≥ 4` lines), weak headline hierarchy (`< 2.2×`), repeated left-column split | Trim copy to `notes[]` and sharpen type hierarchy |
+| `UNIFORM_TWO_BEAT / FLAT_BEAT_COUNT / MISSING_NOTES / DURATION_RANGE_NARROW` | Structural narrative warnings emitted by `cli/script-sheet.js` on decks with `≥ 4` scenes (e.g., every scene stuck at `≤ 2` beats, missing `notes[]`, narrow beat duration ratio) | Expand key proof scenes to 3–4 escalating beats, vary pacing, populate non-redundant `notes[]` (see [narrative.md](narrative.md)) |
+| `3D CanvasTexture calls > 8` *(advisory)* | Excessive 3D `CanvasTexture` / `createSurfaceTexture` count across scenes reported by `cli/script-sheet.js` & `verify` | Replace 3D signboard decals/architecture cards with pure GLSL/geometry + clean 2D overlay text (`VETO-PLAQUE`) |
+
+> **Paired Narrative Gate**: Visual craft scores alone do not ship a deck. Stage 4 pairs the 5 visual vetoes / 7 visual axes below with the **5 narrative vetoes / 5 narrative axes** in [references/narrative.md](narrative.md), graded against `decks/<name>/plan.md` (or legacy `brief.md`) and `.superslide-verify/script-sheet.md` (checking Section 1 standalone bare-screen clarity as well).
 
 ---
 
@@ -145,7 +180,7 @@ Unanchored VLM grading suffers from "no bugs = 8.4/10" inflation. The Blind Crit
 
 ### Five Hard Auto-FAIL Craft Vetoes (ANY single hit = immediate `Verdict: FAIL`)
 1. **`VETO-TOY` · Toy / Primitive-Stacking / Repetitive Grid**: Recognizable loose basic shapes stacked as architecture/props, uniform rule-drawn procedural brick/tile seam lines, flat painted windows lacking depth/density, or simplistic lathe/sphere humanoid chess-piece figurines.
-2. **`VETO-PLAQUE` · Paste-On Signage / Generic Subtitle Chrome**: Large white/cream rectangle signage boxes pasted onto 3D geometry carrying flat dark text, repetitive `01 · TAG` headers, or monotonous corner-pasted subtitle typography with unrefined fallback fonts.
+2. **`VETO-PLAQUE` · Paste-On Signage / 3D Flowchart Boxes / Generic Subtitle Chrome**: Large rectangular signage boxes or arrays of beveled 3D boxes stamped with text labels / architecture flowcharts (even with clean materials), repetitive `01 · TAG` headers, or monotonous corner-pasted subtitle typography with unrefined fallback fonts.
 3. **`VETO-WALLPAPER` · Static Wallpaper Evolution**: Across the 2×2 high-res `scene-*-evo.png` quad, the world looks nearly identical from start to finish (merely nudging the camera a few percent) with no dramatic structural, optical, scale, or kinetic event.
 4. **`VETO-FLAT-TRANS` · Flat 2D Ghost / Soft-Mask Transition**: Mid-transition frames (`trans-*.png` / `seam-*-strip.png`) read as blurry double-exposure crossfades, feathered circular alpha holes, or flat 2D screen slices rather than crisp depth-layered peeling, occlusion, or live 3D entity handoff.
 5. **`VETO-ARTIFACT` · Technical or Legibility Defect**: Visible aliasing/jaggies (including in 200% crop), z-fighting, geometry clipping, blown-out clipped glare masking text, floating detached objects lacking contact shadow/AO, or garbled/overlapping glyphs.

@@ -9,6 +9,14 @@ import {
   createDepthTransition,
   createSurfaceRibbon,
   GLSL_MEDIUM,
+  GLSL_OPTICS,
+  GLSL_MATERIALS,
+  catmullRom,
+  staggeredCue,
+  beatTimeline,
+  ballisticBounce,
+  dampedPendulum,
+  evalDirector,
   DEFAULT_FONT_PRESETS,
   fontCss,
 } from "../packages/superslide/src/index.js";
@@ -179,4 +187,221 @@ test("font-subset extracts unique CJK glyphs deterministically and warns gracefu
 
   assert.ok(DEFAULT_FONT_PRESETS.cjkDisplay);
   assert.ok(fontCss("cjkDisplay", 96).includes("DeckCJK"));
+});
+
+test("stage handles ibl:none, synchronized setLight color/intensity, customDepth in updateShadow, and clearColor", () => {
+  const { ctx, draws } = makeMockCtx();
+  const customVisDuringDraws = [];
+  const skipVisDuringDraws = [];
+  const customMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  customMesh.userData.customDepth = true;
+  const skipMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  skipMesh.userData.noShadow = true;
+
+  const origDraw = ctx.gfx.draw;
+  ctx.gfx.draw = (sc, cam, rt, opts) => {
+    customVisDuringDraws.push(customMesh.visible);
+    skipVisDuringDraws.push(skipMesh.visible);
+    return origDraw(sc, cam, rt, opts);
+  };
+
+  const stg = createStage(ctx, {
+    ibl: "none",
+    keyColor: [1, 1, 1],
+    keyIntensity: 2.0,
+    shadow: { size: 512, extent: 10 },
+  });
+  stg.add(customMesh, skipMesh);
+
+  assert.equal(stg.scene.environment, null);
+
+  stg.setLight({ intensity: 4.0 });
+  assert.equal(stg.keyLight.intensity, 4.0);
+  assert.ok(Math.abs(stg.sharedUniforms.uSunCol.value.r - 4.0) < 1e-5);
+
+  stg.setLight({ color: [1, 0.5, 0.25], intensity: 2.0 });
+  assert.ok(Math.abs(stg.keyLight.color.r - 1.0) < 1e-5);
+  assert.ok(Math.abs(stg.keyLight.color.g - 0.5) < 1e-5);
+  assert.equal(stg.keyLight.intensity, 2.0);
+  assert.ok(Math.abs(stg.sharedUniforms.uSunCol.value.r - 2.0) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uSunCol.value.g - 1.0) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uSunCol.value.b - 0.5) < 1e-5);
+
+  let visInsideCustomShadow = null;
+  let skipInsideCustomShadow = null;
+  stg.updateShadow({
+    onCustomDepth() {
+      visInsideCustomShadow = customMesh.visible;
+      skipInsideCustomShadow = skipMesh.visible;
+    },
+  });
+  assert.equal(customVisDuringDraws[0], false);
+  assert.equal(skipVisDuringDraws[0], false);
+  assert.equal(visInsideCustomShadow, true);
+  assert.equal(skipInsideCustomShadow, false);
+  assert.equal(customMesh.visible, true);
+  assert.equal(skipMesh.visible, true);
+
+  draws.length = 0;
+  stg.render({ id: "out" }, { t: 0.25 }, { clearColor: 0xf1eee7, clearAlpha: 0.9 });
+  const mainDraw = draws.find((d) => d.rt === stg.rt);
+  assert.equal(mainDraw.opts.color, 0xf1eee7);
+  assert.equal(mainDraw.opts.alpha, 0.9);
+
+  customMesh.geometry.dispose();
+  customMesh.material.dispose();
+  skipMesh.geometry.dispose();
+  skipMesh.material.dispose();
+  stg.dispose();
+});
+
+test("Cinema v2.6: env lighting presets, two-pass refractive render, GLSL_OPTICS helpers, and stage.dust", () => {
+  assert.ok(GLSL_OPTICS.includes("studioEnvRadiance("));
+  assert.ok(GLSL_OPTICS.includes("refractBack("));
+
+  const { ctx, draws, postCalls } = makeMockCtx();
+  ctx.gfx.H = 720;
+  const stg = createStage(ctx, {
+    ibl: "none",
+    env: "darkroom",
+    envIntensity: 1.4,
+  });
+
+  assert.equal(stg.sharedUniforms.uEnvStyle.value, 1);
+  assert.equal(stg.sharedUniforms.uEnvIntensity.value, 1.4);
+
+  const stgMat = stg.material({ surface: `s.albedo = vec3(0.5);` });
+  assert.ok(stgMat.fragmentShader.includes("uEnvStyle"));
+  assert.ok(stgMat.fragmentShader.includes("uBackMap"));
+
+  stg.setLight({ env: "window", envIntensity: 0.9 });
+  assert.equal(stg.sharedUniforms.uEnvStyle.value, 3);
+  assert.equal(stg.sharedUniforms.uEnvIntensity.value, 0.9);
+
+  const solidMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  const glassMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  glassMesh.userData.refractive = true;
+  const dust = stg.dust({ count: 64, opacity: 0.5 });
+  assert.equal(dust.points.isPoints, true);
+  assert.equal(dust.points.userData.noShadow, true);
+
+  const passSnapshots = [];
+  const origDraw = ctx.gfx.draw;
+  ctx.gfx.draw = (sc, cam, rt, opts) => {
+    if (rt === stg.rt) {
+      passSnapshots.push({
+        solid: solidMesh.visible,
+        glass: glassMesh.visible,
+        dust: dust.points.visible,
+        clear: opts?.clear,
+      });
+    }
+    return origDraw(sc, cam, rt, opts);
+  };
+
+  stg.add(solidMesh, glassMesh);
+  stg.render({ id: "out" }, { t: 0.4 });
+
+  assert.equal(passSnapshots.length, 2);
+  assert.deepEqual(passSnapshots[0], { solid: true, glass: false, dust: true, clear: true });
+  assert.deepEqual(passSnapshots[1], { solid: false, glass: true, dust: false, clear: false });
+  assert.equal(solidMesh.visible, true);
+  assert.equal(glassMesh.visible, true);
+  assert.equal(dust.points.visible, true);
+  assert.equal(stg.sharedUniforms.uHasBack.value, 1);
+  assert.ok(postCalls.some((c) => c.copy === true));
+
+  solidMesh.geometry.dispose();
+  solidMesh.material.dispose();
+  glassMesh.geometry.dispose();
+  glassMesh.material.dispose();
+  stg.dispose();
+});
+
+test("Cinema v3.0: GLSL_MATERIALS, physics/director motion primitives, gobo + bounce, stage.sky, stage.director, and stage.worldText", () => {
+  for (const fn of ["surfPaper(", "surfWood(", "surfPlaster(", "surfStone(", "surfBrushedMetal(", "surfFilmTint("]) {
+    assert.ok(GLSL_MATERIALS.includes(fn), `missing ${fn}`);
+  }
+
+  // Spline & deterministic choreography/physics
+  const mid = catmullRom([0, 0, 0], [0, 0, 10], [4, 2, 6], [6, 2, 2], 0.5);
+  assert.equal(mid.length, 3);
+  assert.ok(mid[0] > 1.5 && mid[0] < 2.5);
+  assert.ok(staggeredCue(0.3, 0, 4, { start: 0, step: 0.2, dur: 0.4 }) > staggeredCue(0.3, 2, 4, { start: 0, step: 0.2, dur: 0.4 }));
+  const tl = beatTimeline(0.6, { open: [0, 0.5], lock: { at: 0.4, zeta: 0.7, omega: 16 } });
+  assert.equal(tl.open, 1);
+  assert.ok(tl.lock > 0 && tl.lock < 1.2);
+  const bAir = ballisticBounce(0.1, { pos0: [0, 1.5, 0], vel0: [-2, 0.2, 0], floorY: 0.05 });
+  const bRest = ballisticBounce(5.0, { pos0: [0, 1.5, 0], vel0: [-2, 0.2, 0], floorY: 0.05 });
+  assert.equal(bAir.air, true);
+  assert.ok(bAir.y > 0.5);
+  assert.equal(bRest.settled, true);
+  assert.equal(bRest.y, 0.05);
+  assert.ok(bRest.x < -0.5);
+  assert.ok(Math.abs(dampedPendulum(6.0, { angle0: 0.8, damping: 1.5 })) < 0.01);
+
+  // Stage gobo, 3-way bounce, sky, director auto-DoF, and worldText
+  const { ctx, postCalls } = makeMockCtx();
+  const stg = createStage(ctx, {
+    ibl: "none",
+    env: "window",
+    gobo: { type: "window", scale: 0.42, bar: 0.07, softness: 0.04, strength: 0.9, offset: [0.1, -0.2] },
+    bounceColor: 0xd4aa78,
+    bounceStrength: 0.5,
+  });
+  assert.equal(stg.sharedUniforms.uGoboType.value, 1);
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboParams.value.x - 0.42) < 1e-5);
+  assert.ok(Math.abs(stg.sharedUniforms.uGoboOffset.value.y - -0.2) < 1e-5);
+  assert.equal(stg.sharedUniforms.uBounceStrength.value, 0.5);
+
+  stg.setLight({ gobo: "arch", goboScale: 0.5, bounceStrength: 0.65 });
+  assert.equal(stg.sharedUniforms.uGoboType.value, 3);
+  assert.equal(stg.sharedUniforms.uGoboParams.value.x, 0.5);
+  assert.equal(stg.sharedUniforms.uBounceStrength.value, 0.65);
+
+  const mat = stg.material({ surface: `s.albedo = vec3(0.8);` });
+  assert.ok(mat.fragmentShader.includes("stageGobo("));
+  assert.ok(mat.fragmentShader.includes("uBounceStrength"));
+
+  const sky = stg.sky({ zenith: 0x3b6ca8, clouds: true, cloudCoverage: 0.4 });
+  assert.equal(sky._isSky, true);
+  let skyRendered = 0;
+  const origSkyRender = sky.render.bind(sky);
+  sky.render = (rt, c) => {
+    skyRendered++;
+    return origSkyRender(rt, c);
+  };
+
+  const beats = [{ dur: 3, hold: 3 }, { dur: 4, hold: 4 }];
+  const shots = [
+    { beat: 0, at: 0, pos: [0, 2, 10], target: [0, 1, 0], fov: 36, aperture: 0.5, logDist: 1 },
+    { beat: 1, at: 0, pos: [4, 2, 10], target: [0, 1, 0], fov: 28, aperture: 0.9, logDist: 2 },
+  ];
+  const evalMid = evalDirector({ beat: 0, at: () => 3 }, shots, { beats });
+  assert.ok(Math.abs(evalMid.fov - 32) < 1e-4);
+  const dir = stg.director(shots, { beats });
+  dir.update({ beat: 1, at: () => 0, t: 6 });
+  assert.equal(stg.cam.fov, 28);
+  assert.ok(dir.state.focusDist > 18);
+
+  postCalls.length = 0;
+  stg.render({ id: "out" }, { t: 6 }, { sky });
+  assert.equal(skyRendered, 1);
+  const postCall = postCalls.find((c) => !c.copy);
+  assert.equal(postCall.opts.aperture, 0.9);
+  assert.ok(postCall.opts.focusDist > 18);
+
+  let inStageCalled = false;
+  const fakeBlock = {
+    inStage(stageRef, scale) {
+      inStageCalled = stageRef === stg && scale === 0.01;
+      return new THREE.Group();
+    },
+  };
+  const wt = stg.worldText(fakeBlock, { scale: 0.01, pos: [1, 2, 3] });
+  assert.equal(inStageCalled, true);
+  assert.equal(wt.group.position.x, 1);
+  assert.ok(stg.scene.children.includes(wt.group));
+
+  stg.dispose();
 });
