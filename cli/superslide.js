@@ -13,6 +13,7 @@
  *   superslide verify-video <video.mp4> [--out report.json] [--max-peak-db -1.3]
  *   superslide theme-from-image <image> [--mode auto|dark|light] [--name myTheme] [--out theme.js|theme.json]
  *   superslide new <deckName>
+ *   superslide run [--slug <name> --prompt "<text>" [--source <file>...] | --brief <file.json>] [list|status|resume|adopt]
  */
 
 import fs from "node:fs";
@@ -81,6 +82,7 @@ Usage:
   node cli/superslide.js verify-video <video.mp4> [--out report.json] [--max-peak-db -1.3]
   node cli/superslide.js theme-from-image <image> [--mode auto|dark|light] [--name myTheme] [--out theme.js|theme.json]
   node cli/superslide.js new <deckName>
+  node cli/superslide.js run [--slug <name> --prompt "<text>" [--source <file>...] | --brief <file.json>] [list|status|resume|adopt]
 `);
 }
 
@@ -430,6 +432,23 @@ mountDeck({
 }
 
 async function main() {
+  if (cmd === "run") {
+    const isolatedEntry = fileURLToPath(new URL("./isolated/index.js", import.meta.url));
+    if (!fs.existsSync(isolatedEntry)) {
+      console.error("Isolated runner (`superslide run`) is disabled inside a staged sandbox workspace.");
+      process.exitCode = 1;
+      return;
+    }
+    try {
+      const { runIsolatedDeck } = await import("./isolated/index.js");
+      await runIsolatedDeck(rest);
+    } catch (err) {
+      console.error(`Error: ${err?.message || err}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   const { pos, flags } = parseFlags(rest);
 
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") {

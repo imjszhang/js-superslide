@@ -10,7 +10,7 @@ Every slide renders on a single fullscreen `<canvas id="stage">` with unified 3D
 
 - **Node.js ≥ 22** (uses built-in `WebSocket` for headless Chrome DevTools Protocol)
 - **Google Chrome / Chromium** (required for `verify`, `capture`, and `export`; override path via `CHROME_PATH`)
-- **ffmpeg** *(optional)* — required only for `export` / `verify-video` to encode or audit H.264 MP4 + AAC audio (override path via `FFMPEG_PATH`)
+- **ffmpeg** *(optional)* — required for `export` / `verify-video` H.264 MP4 + AAC audio encoding/auditing, and used when available for 200% zoom verification crops during `superslide run` (override path via `FFMPEG_PATH`)
 
 ---
 
@@ -47,9 +47,14 @@ node cli/superslide.js theme-from-image shot.png --out decks/my-talk/theme.js
 
 # 9. Scaffold a brand-new deck
 node cli/superslide.js new my-talk
+
+# 10. Run the isolated 4-stage AI studio workflow (default: full auto; stores runs in ~/.cache/js-superslide/runs)
+node cli/superslide.js run --slug my-talk --prompt "Build a standalone visual essay on ..." --source facts.md
+node cli/superslide.js run status <runId|runRoot>
+node cli/superslide.js run adopt <runId|runRoot> --html-only
 ```
 
-The built artifact lands in `dist/<deck>.html` — a single self-contained HTML file that runs completely offline in any WebGL2 browser.
+The built artifact lands in `dist/<deck>.html` — a single self-contained HTML file that runs completely offline in any WebGL2 browser. For isolated-mode options (`--brief`, `--pause-after-stage1`, `list`, `resume`, `adopt`, `SUPERSLIDE_RUNS_DIR`), run `node cli/superslide.js run --help` or see [`skills/superslide-author/references/isolated-runner.md`](skills/superslide-author/references/isolated-runner.md).
 
 ---
 
@@ -92,7 +97,8 @@ js-superslide/
 │       ├── transitions/        # 6 neutral spatial primitives + createLiveTransition, createDepthTransition, createSurfaceTransition, createShader/CompositeTransition
 │       └── recipes/            # Optional Layer 2 lightweight recipes (Title, Statement, Split, Gallery, Metric, Timeline, Grid, Spotlight), 7 THEMES & backdrops
 ├── cli/
-│   ├── superslide.js           # Unified CLI: dev | build | capture | verify | script | subset-fonts | export | verify-video | theme-from-image | new
+│   ├── superslide.js           # Unified CLI: dev | build | capture | verify | script | subset-fonts | export | verify-video | theme-from-image | new | run
+│   ├── isolated/               # Isolated js-agent-runtime orchestrator (`superslide run [list|status|resume|adopt]`), sandbox staging, scope routing & syntax recovery
 │   ├── bundle.js               # esbuild + single-file HTML & CJK font-subset inliner
 │   ├── dev-server.js           # On-the-fly esbuild dev server
 │   ├── export.js               # Parallel headless Chrome H.264 MP4 + 180° shutter blur + AAC audio exporter
