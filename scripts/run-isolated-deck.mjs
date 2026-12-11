@@ -35,6 +35,7 @@ const BOOLEAN_FLAGS = new Set([
   "pause-after-stage1",
   "no-copy-back",
   "force-copy-back",
+  "no-resume-fix-clusters",
   "help",
 ]);
 
@@ -261,6 +262,209 @@ export function assertDeckEditScope(before, after, allowedRelFiles, label) {
     );
   }
   return changed;
+}
+
+export async function checkJsFilesSyntax(deckDir, relFiles, stagedDir, runCmd = runHostCommand) {
+  const unique = [...new Set((relFiles || []).map((f) => f.replace(/^\.\//, "").split(path.sep).join("/")))].filter((f) => f.endsWith(".js")).sort();
+  const failures = [];
+  for (const rel of unique) {
+    const absPath = path.join(deckDir, rel);
+    if (!fs.existsSync(absPath)) continue;
+    const res = await runCmd(process.execPath, ["--check", absPath], { cwd: stagedDir, timeoutMs: 30_000 });
+    if (!res.ok) {
+      failures.push({ rel, absPath, stderr: String(res.stderr || res.stdout || "Syntax check failed").trim() });
+    }
+  }
+  return failures;
+}
+
+export function buildSyntaxRetryPrompt({ deckDir, stepId, attempt, maxAttempts, failures }) {
+  const rels = failures.map((f) => f.rel);
+  const diagnostics = failures.flatMap((f) => [
+    `### ${f.rel}`,
+    "```text",
+    f.stderr.slice(0, 2000),
+    "```",
+  ]);
+  return [
+    `Host \`node --check\` reported JavaScript syntax error(s) after **\`${stepId}\`** (syntax retry ${attempt}/${maxAttempts}).`,
+    ``,
+    `Strict scope contract (enforced mechanically by the host immediately after your turn):`,
+    `1. You may edit **ONLY** these failing file(s):`,
+    ...rels.map((f) => `   - ${path.join(deckDir, f)}`),
+    `   Any modification to any other file will abort the run.`,
+    `2. Fix **ONLY** JavaScript syntax errors so \`node --check\` passes. Do NOT alter visual layout, shaders, logic semantics, Layer 1A facts, or unrelated lines.`,
+    `3. Because \`node --check\` reports only the first \`SyntaxError\` per file, inspect nearby / recently edited code in the same file for any repeated identical syntax typos (e.g., \`obj.prop: val;\` instead of \`obj.prop = val;\`) and fix them in this same pass.`,
+    `4. **Do NOT run \`node\` or \`git\`** (sandbox blocks \`node\` and there is no git repo). Stay lean: read only the reported line ranges, apply minimal \`edit_file\` fixes, and finish immediately.`,
+    ``,
+    `Exact host \`node --check\` output:`,
+    ...diagnostics,
+  ].join("\n");
+}
+
+export async function repairJsSyntaxWithRetries({
+  deckDir,
+  stagedDir,
+  stepId,
+  candidateRelFiles,
+  maxSyntaxRetries = 2,
+  startingAttempt = 0,
+  runSyntaxCheck = (rels) => checkJsFilesSyntax(deckDir, rels, stagedDir),
+  invokeRetry,
+  assertProtected = async () => {},
+  onAttemptUpdate = () => {},
+  log = () => {},
+}) {
+  let failures = await runSyntaxCheck(candidateRelFiles);
+  let retriesUsed = 0;
+  let retryInputTokens = 0;
+  let retryTurns = 0;
+  const touchedFiles = new Set();
+
+  for (let i = 1; i <= maxSyntaxRetries && failures.length > 0; i++) {
+    const attempt = startingAttempt + i;
+    const maxAttempts = startingAttempt + maxSyntaxRetries;
+    const failingRels = failures.map((f) => f.rel);
+    const retryStepId = `${stepId}-syntax-r${attempt}`;
+    log(`[${stepId}] Host node --check failed for [${failingRels.join(", ")}]; running scoped syntax retry ${i}/${maxSyntaxRetries} (${retryStepId})...`);
+
+    const beforeRetry = snapshotDeckFiles(deckDir);
+    const prompt = buildSyntaxRetryPrompt({ deckDir, stepId, attempt, maxAttempts, failures });
+    const record = await invokeRetry({ stepId: retryStepId, prompt, failingRels, attempt, failures });
+    await assertProtected(retryStepId);
+    const afterRetry = snapshotDeckFiles(deckDir);
+    const retryChanged = assertDeckEditScope(beforeRetry, afterRetry, failingRels, retryStepId);
+    for (const c of retryChanged) touchedFiles.add(c.rel);
+
+    retriesUsed++;
+    const stepIn = record?.usage?.inputTokens ?? 0;
+    const stepTurns = record?.modelTurns ?? 0;
+    retryInputTokens += stepIn;
+    retryTurns += stepTurns;
+
+    failures = await runSyntaxCheck([...new Set([...candidateRelFiles, ...failingRels])]);
+    onAttemptUpdate({
+      retryStepId,
+      attempt,
+      stepInputTokens: stepIn,
+      stepTurns,
+      touchedFiles: [...touchedFiles],
+      remainingFailingFiles: failures.map((f) => f.rel),
+    });
+  }
+
+  if (failures.length > 0) {
+    const detail = failures.map((f) => `${f.rel}:\n${f.stderr}`).join("\n\n");
+    throw new Error(`Syntax error in ${failures.map((f) => f.rel).join(", ")} after ${stepId} (after ${retriesUsed} syntax retr${retriesUsed === 1 ? "y" : "ies"}):\n${detail}`);
+  }
+
+  return { retriesUsed, retryInputTokens, retryTurns, touchedFiles: [...touchedFiles] };
+}
+
+export function reconcileLegacyFixProgress({
+  summary,
+  clusters,
+  fixTag,
+  critiqueRound,
+  syntaxErrorsByFile = new Map(),
+  priorError = "",
+}) {
+  const empty = { critiqueRound: String(critiqueRound || ""), completed: {}, pendingSyntax: {} };
+  const steps = Array.isArray(summary?.steps) ? summary.steps : [];
+  const criticStepId = `04-stage4-critic-${critiqueRound}`;
+  let criticIdx = -1;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (steps[i]?.stepId === criticStepId) {
+      criticIdx = i;
+      break;
+    }
+  }
+  if (criticIdx < 0) return empty;
+
+  const afterCritic = steps.slice(criticIdx + 1);
+  const matched = [];
+  for (const cluster of clusters) {
+    const stepId = `04-stage4-fix-${fixTag}-${cluster.id}`;
+    if (
+      priorError.includes(stepId) &&
+      (priorError.includes("Edit scope violation") || /protected|tamper/i.test(priorError))
+    ) {
+      throw new Error(`Cannot resume legacy fix progress for "${stepId}" after prior integrity/scope failure: ${priorError}`);
+    }
+    let lastMainIdx = -1;
+    for (let i = 0; i < afterCritic.length; i++) {
+      if (afterCritic[i]?.stepId === stepId && afterCritic[i]?.status === "completed") {
+        lastMainIdx = i;
+      }
+    }
+    if (lastMainIdx < 0) continue;
+    const retrySteps = afterCritic
+      .slice(lastMainIdx + 1)
+      .filter((st) => typeof st?.stepId === "string" && st.stepId.startsWith(`${stepId}-syntax-r`) && st.status === "completed");
+    matched.push({ cluster, stepId, lastMainIdx, mainStep: afterCritic[lastMainIdx], retrySteps });
+  }
+  if (!matched.length) return empty;
+
+  // Attribute any currently syntax-broken JS file to the latest completed cluster permitted to edit it.
+  const brokenOwnerByFile = new Map();
+  for (const rel of syntaxErrorsByFile.keys()) {
+    let owner = null;
+    for (const m of matched) {
+      if (m.cluster.allowedFiles.includes(rel)) {
+        if (!owner || m.lastMainIdx > owner.lastMainIdx) owner = m;
+      }
+    }
+    if (owner) brokenOwnerByFile.set(rel, owner.cluster.id);
+  }
+
+  const maxMainIdx = Math.max(...matched.map((m) => m.lastMainIdx));
+  const completed = {};
+  const pendingSyntax = {};
+  for (const m of matched) {
+    const ownedBroken = m.cluster.allowedFiles.filter(
+      (f) => f.endsWith(".js") && brokenOwnerByFile.get(f) === m.cluster.id
+    );
+    const totalIn =
+      (m.mainStep.usage?.inputTokens ?? 0) +
+      m.retrySteps.reduce((acc, st) => acc + (st.usage?.inputTokens ?? 0), 0);
+    const totalTurns =
+      (m.mainStep.modelTurns ?? 0) +
+      m.retrySteps.reduce((acc, st) => acc + (st.modelTurns ?? 0), 0);
+    const syntaxRetries = m.retrySteps.length;
+    if (ownedBroken.length > 0) {
+      pendingSyntax[m.cluster.id] = {
+        stepId: m.stepId,
+        cluster: m.cluster.id,
+        scope: m.cluster.scope,
+        changed: [...m.cluster.allowedFiles],
+        failingFiles: ownedBroken,
+        imageCount: (m.cluster.images || []).length,
+        modelTurns: totalTurns,
+        inputTokens: totalIn,
+        syntaxRetries,
+        inferredFromSteps: true,
+        updatedAt: nowIso(),
+      };
+      continue;
+    }
+    // If this was the final step before an unexplained post-step failure, leave it uncompleted so it re-runs.
+    if (m.lastMainIdx === maxMainIdx && priorError.includes(`after ${m.stepId}`)) {
+      continue;
+    }
+    completed[m.cluster.id] = {
+      stepId: m.stepId,
+      cluster: m.cluster.id,
+      scope: m.cluster.scope,
+      changed: [...m.cluster.allowedFiles],
+      imageCount: (m.cluster.images || []).length,
+      modelTurns: totalTurns,
+      inputTokens: totalIn,
+      syntaxRetries,
+      inferredFromSteps: true,
+      completedAt: nowIso(),
+    };
+  }
+  return { critiqueRound: String(critiqueRound || ""), completed, pendingSyntax };
 }
 
 function extractLastJsonBlock(text) {
@@ -955,7 +1159,7 @@ function needsStage3Fix(verifyRes) {
 async function main() {
   const flags = parseArgs(process.argv.slice(2));
   if (flags.help) {
-    console.log("Usage: node scripts/run-isolated-deck.mjs --brief <brief.json> [--run-root <dir>] [--from stage1|stage2|stage3|stage4|build] [--stop-after <stage>] [--auto | --pause-after-stage1] [--decision <text>] [--adapter antigravity] [--executable agy] [--auth agy-login] [--model gemini-4-neon-xhigh] [--effort xhigh] [--no-copy-back]");
+    console.log("Usage: node scripts/run-isolated-deck.mjs --brief <brief.json> [--run-root <dir>] [--from stage1|stage2|stage3|stage4|stage4-fix|build] [--stop-after <stage>] [--auto | --pause-after-stage1] [--decision <text>] [--max-syntax-retries <n>] [--no-resume-fix-clusters] [--adapter antigravity] [--executable agy] [--auth agy-login] [--model gemini-4-neon-xhigh] [--effort xhigh] [--no-copy-back]");
     return;
   }
 
@@ -993,8 +1197,14 @@ async function main() {
         stage1Verdicts: [],
         verifyHistory: [],
         stage4Verdicts: [],
+        stage4FixProgress: {},
         outputs: {},
       };
+  if (!summary.stage4FixProgress || typeof summary.stage4FixProgress !== "object") {
+    summary.stage4FixProgress = {};
+  }
+  const priorError = String(summary.error || "");
+  const saveSummary = () => fs.writeFileSync(summaryPath, JSON.stringify(summary, null, 2) + "\n", "utf8");
 
   const adapter = flags.adapter || "antigravity";
   const executable = flags.executable || "agy";
@@ -1018,6 +1228,8 @@ async function main() {
   const maxFixTotalInput = Number(flags["max-fix-total-input"] || 2_000_000);
   const maxFixSessionInput = Number(flags["max-fix-session-input"] || 1_000_000);
   const maxFixSessionTurns = Number(flags["max-fix-session-turns"] || 25);
+  const maxSyntaxRetries = flags["max-syntax-retries"] !== undefined ? Math.max(0, Number(flags["max-syntax-retries"])) : 2;
+  const resumeFixClusters = !flags["no-resume-fix-clusters"];
   const globalAllowedFiles = flags["allowed-files"]
     ? String(flags["allowed-files"]).split(",").map((s) => s.trim()).filter(Boolean)
     : null;
@@ -1041,6 +1253,8 @@ async function main() {
     maxFixTotalInput,
     maxFixSessionInput,
     maxFixSessionTurns,
+    maxSyntaxRetries,
+    resumeFixClusters,
     globalAllowedFiles,
   };
 
@@ -1064,6 +1278,7 @@ async function main() {
       await assertProtectedUnchanged(stagedDir, baseline, "pre-resume-check");
     }
     summary.status = "running";
+    summary.error = null;
     log(`Resuming staged workspace at ${stagedDir} from "${fromStage}".`);
   }
 
@@ -1472,96 +1687,248 @@ async function main() {
       let roundFixInputTotal = 0;
       const fixBudgetLog = [];
 
-      const runClusteredFixes = async (clusters, fixTag) => {
+      const runClusteredFixes = async (clusters, fixTag, critiqueRound = "") => {
         if (!clusters.length) {
           log(`[stage4-fix-${fixTag}] No in-scope defect clusters to run.`);
           return { ran: false, budgetExceeded: false };
         }
+        const roundKey = String(critiqueRound || "");
+        let progress = summary.stage4FixProgress[fixTag];
+        if (!resumeFixClusters || (progress && progress.critiqueRound && roundKey && progress.critiqueRound !== roundKey)) {
+          progress = { critiqueRound: roundKey, completed: {}, pendingSyntax: {} };
+          summary.stage4FixProgress[fixTag] = progress;
+          saveSummary();
+        } else if (!progress) {
+          const allCandidateJs = [...new Set(clusters.flatMap((c) => c.allowedFiles).filter((f) => f.endsWith(".js")))];
+          const syntaxFails = await checkJsFilesSyntax(deckDir, allCandidateJs, stagedDir);
+          const syntaxErrorsByFile = new Map(syntaxFails.map((f) => [f.rel, f.stderr]));
+          progress = reconcileLegacyFixProgress({
+            summary,
+            clusters,
+            fixTag,
+            critiqueRound: roundKey,
+            syntaxErrorsByFile,
+            priorError,
+          });
+          summary.stage4FixProgress[fixTag] = progress;
+          const compCount = Object.keys(progress.completed).length;
+          const pendCount = Object.keys(progress.pendingSyntax).length;
+          if (compCount > 0 || pendCount > 0) {
+            log(`[stage4-fix-${fixTag}] Reconciled interrupted legacy progress from summary.steps: completed=${compCount}, pendingSyntax=${pendCount}.`);
+          }
+          saveSummary();
+        } else {
+          if (!progress.completed || typeof progress.completed !== "object") progress.completed = {};
+          if (!progress.pendingSyntax || typeof progress.pendingSyntax !== "object") progress.pendingSyntax = {};
+        }
+
+        const pendingOwnedFiles = new Set(
+          Object.values(progress.pendingSyntax).flatMap((p) => Array.isArray(p?.failingFiles) ? p.failingFiles : [])
+        );
+
         let anyChanged = false;
         let budgetExceeded = false;
         for (const cluster of clusters) {
-          const remaining = maxFixTotalInput - roundFixInputTotal;
-          if (remaining < 150_000) {
-            log(`[stage4-fix-${fixTag}-${cluster.id}] Skipping: remaining fix input budget ${remaining} < 150000 (used ${roundFixInputTotal}/${maxFixTotalInput}).`);
-            budgetExceeded = true;
-            break;
-          }
           const clusterAllowed = cluster.allowedFiles.filter((f) => !globalAllowedFiles || globalAllowedFiles.includes(f));
           if (!clusterAllowed.length) {
             log(`[stage4-fix-${fixTag}-${cluster.id}] Skipping: no files permitted by --allowed-files.`);
             continue;
           }
-          const clusterImages = (cluster.images || [])
-            .map((p) => (path.isAbsolute(p) ? p : path.join(verifyDir, p)))
-            .filter((p) => fs.existsSync(p) && !/^scene-.*-strip\.png$/i.test(path.basename(p)));
-
-          const beforeCluster = snapshotDeckFiles(deckDir);
           const stepId = `04-stage4-fix-${fixTag}-${cluster.id}`;
-          const clusterPrompt = [
-            `You are running a **tight, targeted single-cluster Stage 4 fix** inside \`${stagedDir}\` for cluster **\`${cluster.id}\`**.`,
-            ``,
-            `Strict scope & budget contract (enforced mechanically by the host immediately after your turn):`,
-            `1. You may edit **ONLY** these file(s):`,
-            ...clusterAllowed.map((f) => `   - ${path.join(deckDir, f)}`),
-            `   Any modification to any other file will abort the run.`,
-            ...(cluster.kind === "transition"
-              ? [`   *(Transition seam fix: edit only the file(s) causing the boundary defect; leave resting scene compositions unchanged.)*`]
-              : []),
-            `2. Inspect **ONLY** these rendered image(s) (read them together in a single parallel batch via \`read_file\` — do NOT open other PNGs or other scene \`.js\` files):`,
-            ...(clusterImages.length ? clusterImages.map((p) => `   - ${p}`) : ["   - (none required)"]),
-            `3. **Truth lock:** Do NOT alter Layer 1A facts, numbers, dates, names, on-screen copy meaning, or \`Modeled / illustrative\` labels.`,
-            `4. **Do NOT run \`node\` or \`git\`** (this isolated workspace is not a git repository and the sandbox blocks \`node\`). The host runs \`node --check\` and \`superslide verify --gpu --strict\` right after your turn. If you want a delimiter check, run at most one \`/usr/bin/python3\` snippet.`,
-            `5. **Stay lean (target ≤ 10–12 model turns; hard budget ≤ ${maxFixSessionTurns} turns and ≤ ${(maxFixSessionInput / 1e6).toFixed(1)}M uncached input):** skip \`update_steps\` overhead, locate the exact lines via targeted \`grep\` / line-range \`read_file\` (avoid repeatedly reading full files or \`packages/\`), apply minimal surgical \`edit_file\` updates, and finish promptly.`,
-            ``,
-            `Observable defects & goals for cluster **\`${cluster.id}\`** (how you implement each fix is up to you):`,
-            ...cluster.items.map((it, idx) => `${idx + 1}. ${it}`),
-          ].join("\n");
 
-          const { record } = await invokeAgentStep({
-            stepId,
-            workspace: stagedDir,
-            prompt: clusterPrompt,
-            target: authorTarget,
-            timeoutMs: 15 * 60_000,
-            runRoot,
-            summary,
-            log,
-            probedSet,
-          });
-          await assertProtectedUnchanged(stagedDir, baseline, stepId);
-          const afterCluster = snapshotDeckFiles(deckDir);
-          const changed = assertDeckEditScope(beforeCluster, afterCluster, clusterAllowed, stepId);
-          if (changed.length > 0) anyChanged = true;
-
-          // Host syntax check on modified JS files (since sandbox blocks node)
-          for (const c of changed) {
-            if (c.kind !== "deleted" && c.rel.endsWith(".js")) {
-              const absJs = path.join(deckDir, c.rel);
-              const syn = await runHostCommand(process.execPath, ["--check", absJs], { cwd: stagedDir, timeoutMs: 30_000 });
-              if (!syn.ok) {
-                throw new Error(`Syntax error in ${c.rel} after ${stepId}:\n${syn.stderr}`);
-              }
+          // Skip clusters already verified & checkpointed in this fix round (re-checking non-pending JS files).
+          const doneEntry = progress.completed[cluster.id];
+          if (doneEntry) {
+            const unownedJs = clusterAllowed.filter((f) => f.endsWith(".js") && !pendingOwnedFiles.has(f));
+            const unexpectedFails = await checkJsFilesSyntax(deckDir, unownedJs, stagedDir);
+            if (unexpectedFails.length === 0) {
+              const prevIn = doneEntry.inputTokens ?? 0;
+              roundFixInputTotal += prevIn;
+              const resumedEntry = {
+                ...doneEntry,
+                cumulativeInputTokens: roundFixInputTotal,
+                withinBudget:
+                  prevIn <= maxFixSessionInput &&
+                  (doneEntry.modelTurns ?? 0) <= maxFixSessionTurns &&
+                  roundFixInputTotal <= maxFixTotalInput,
+                resumed: true,
+              };
+              fixBudgetLog.push(resumedEntry);
+              if ((doneEntry.changed || []).length > 0) anyChanged = true;
+              log(
+                `[${stepId}] Resuming: skipping already-completed cluster (turns=${doneEntry.modelTurns ?? "?"} in=${prevIn} syntaxRetries=${doneEntry.syntaxRetries ?? 0} cumIn=${roundFixInputTotal}/${maxFixTotalInput}).`
+              );
+              continue;
             }
+            log(`[${stepId}] Checkpointed cluster has syntax error(s) in [${unexpectedFails.map((f) => f.rel).join(", ")}]; moving to pendingSyntax retry.`);
+            delete progress.completed[cluster.id];
+            progress.pendingSyntax[cluster.id] = {
+              stepId,
+              cluster: cluster.id,
+              scope: cluster.scope,
+              changed: [...new Set([...(doneEntry.changed || []), ...unexpectedFails.map((f) => f.rel)])],
+              failingFiles: unexpectedFails.map((f) => f.rel),
+              imageCount: doneEntry.imageCount ?? 0,
+              modelTurns: doneEntry.modelTurns ?? 0,
+              inputTokens: doneEntry.inputTokens ?? 0,
+              syntaxRetries: doneEntry.syntaxRetries ?? 0,
+              updatedAt: nowIso(),
+            };
+            saveSummary();
           }
 
-          const usedIn = record.usage?.inputTokens ?? 0;
+          let pending = progress.pendingSyntax[cluster.id] || null;
+          let changedRels;
+          let imageCount;
+          let baseInputTokens;
+          let baseTurns;
+          let startingSyntaxAttempt;
+          let candidateJsFiles;
+
+          if (pending) {
+            changedRels = [...new Set(pending.changed || clusterAllowed)];
+            imageCount = pending.imageCount ?? 0;
+            baseInputTokens = pending.inputTokens ?? 0;
+            baseTurns = pending.modelTurns ?? 0;
+            startingSyntaxAttempt = pending.syntaxRetries ?? 0;
+            candidateJsFiles = (pending.failingFiles?.length ? pending.failingFiles : changedRels).filter(
+              (f) => f.endsWith(".js") && clusterAllowed.includes(f)
+            );
+            if (changedRels.length > 0) anyChanged = true;
+            log(`[${stepId}] Resuming pending syntax check/retry for [${candidateJsFiles.join(", ") || "none"}] (prior in=${baseInputTokens}, syntaxRetries=${startingSyntaxAttempt}).`);
+          } else {
+            const remaining = maxFixTotalInput - roundFixInputTotal;
+            if (remaining < 150_000) {
+              log(`[stage4-fix-${fixTag}-${cluster.id}] Skipping: remaining fix input budget ${remaining} < 150000 (used ${roundFixInputTotal}/${maxFixTotalInput}).`);
+              budgetExceeded = true;
+              break;
+            }
+            const clusterImages = (cluster.images || [])
+              .map((p) => (path.isAbsolute(p) ? p : path.join(verifyDir, p)))
+              .filter((p) => fs.existsSync(p) && !/^scene-.*-strip\.png$/i.test(path.basename(p)));
+
+            const beforeCluster = snapshotDeckFiles(deckDir);
+            const clusterPrompt = [
+              `You are running a **tight, targeted single-cluster Stage 4 fix** inside \`${stagedDir}\` for cluster **\`${cluster.id}\`**.`,
+              ``,
+              `Strict scope & budget contract (enforced mechanically by the host immediately after your turn):`,
+              `1. You may edit **ONLY** these file(s):`,
+              ...clusterAllowed.map((f) => `   - ${path.join(deckDir, f)}`),
+              `   Any modification to any other file will abort the run.`,
+              ...(cluster.kind === "transition"
+                ? [`   *(Transition seam fix: edit only the file(s) causing the boundary defect; leave resting scene compositions unchanged.)*`]
+                : []),
+              `2. Inspect **ONLY** these rendered image(s) (read them together in a single parallel batch via \`read_file\` — do NOT open other PNGs or other scene \`.js\` files):`,
+              ...(clusterImages.length ? clusterImages.map((p) => `   - ${p}`) : ["   - (none required)"]),
+              `3. **Truth lock:** Do NOT alter Layer 1A facts, numbers, dates, names, on-screen copy meaning, or \`Modeled / illustrative\` labels.`,
+              `4. **Do NOT run \`node\` or \`git\`** (this isolated workspace is not a git repository and the sandbox blocks \`node\`). The host runs \`node --check\` and \`superslide verify --gpu --strict\` right after your turn. If you want a delimiter check, run at most one \`/usr/bin/python3\` snippet.`,
+              `5. **Stay lean (target ≤ 10–12 model turns; hard budget ≤ ${maxFixSessionTurns} turns and ≤ ${(maxFixSessionInput / 1e6).toFixed(1)}M uncached input):** skip \`update_steps\` overhead, locate the exact lines via targeted \`grep\` / line-range \`read_file\` (avoid repeatedly reading full files or \`packages/\`), apply minimal surgical \`edit_file\` updates, and finish promptly.`,
+              ``,
+              `Observable defects & goals for cluster **\`${cluster.id}\`** (how you implement each fix is up to you):`,
+              ...cluster.items.map((it, idx) => `${idx + 1}. ${it}`),
+            ].join("\n");
+
+            const { record } = await invokeAgentStep({
+              stepId,
+              workspace: stagedDir,
+              prompt: clusterPrompt,
+              target: authorTarget,
+              timeoutMs: 15 * 60_000,
+              runRoot,
+              summary,
+              log,
+              probedSet,
+            });
+            await assertProtectedUnchanged(stagedDir, baseline, stepId);
+            const afterCluster = snapshotDeckFiles(deckDir);
+            const changed = assertDeckEditScope(beforeCluster, afterCluster, clusterAllowed, stepId);
+            changedRels = changed.map((c) => c.rel);
+            if (changedRels.length > 0) anyChanged = true;
+            imageCount = clusterImages.length;
+            baseInputTokens = record.usage?.inputTokens ?? 0;
+            baseTurns = record.modelTurns ?? 0;
+            startingSyntaxAttempt = 0;
+            candidateJsFiles = changed.filter((c) => c.kind !== "deleted" && c.rel.endsWith(".js")).map((c) => c.rel);
+
+            pending = {
+              stepId,
+              cluster: cluster.id,
+              scope: cluster.scope,
+              changed: changedRels,
+              failingFiles: candidateJsFiles,
+              imageCount,
+              modelTurns: baseTurns,
+              inputTokens: baseInputTokens,
+              syntaxRetries: 0,
+              updatedAt: nowIso(),
+            };
+            progress.pendingSyntax[cluster.id] = pending;
+            saveSummary();
+          }
+
+          // Host syntax check + scoped minimal retry loop on modified JS files (since sandbox blocks node).
+          const synRes = await repairJsSyntaxWithRetries({
+            deckDir,
+            stagedDir,
+            stepId,
+            candidateRelFiles: candidateJsFiles,
+            maxSyntaxRetries,
+            startingAttempt: startingSyntaxAttempt,
+            invokeRetry: async ({ stepId: retryStepId, prompt }) => {
+              const { record: retryRecord } = await invokeAgentStep({
+                stepId: retryStepId,
+                workspace: stagedDir,
+                prompt,
+                target: authorTarget,
+                timeoutMs: 5 * 60_000,
+                runRoot,
+                summary,
+                log,
+                probedSet,
+              });
+              return retryRecord;
+            },
+            assertProtected: (retryStepId) => assertProtectedUnchanged(stagedDir, baseline, retryStepId),
+            onAttemptUpdate: ({ attempt, stepInputTokens, stepTurns, touchedFiles, remainingFailingFiles }) => {
+              pending.changed = [...new Set([...pending.changed, ...touchedFiles])];
+              pending.inputTokens += stepInputTokens;
+              pending.modelTurns += stepTurns;
+              pending.syntaxRetries = attempt;
+              pending.failingFiles = remainingFailingFiles;
+              pending.updatedAt = nowIso();
+              saveSummary();
+            },
+            log,
+          });
+
+          const finalChanged = [...new Set([...changedRels, ...synRes.touchedFiles])];
+          if (finalChanged.length > 0) anyChanged = true;
+          const usedIn = baseInputTokens + synRes.retryInputTokens;
+          const totalTurns = baseTurns + synRes.retryTurns;
+          const totalSyntaxRetries = startingSyntaxAttempt + synRes.retriesUsed;
           roundFixInputTotal += usedIn;
           const overSessionIn = usedIn > maxFixSessionInput;
-          const overSessionTurns = record.modelTurns > maxFixSessionTurns;
+          const overSessionTurns = totalTurns > maxFixSessionTurns;
           const overTotalIn = roundFixInputTotal > maxFixTotalInput;
           const entry = {
             stepId,
             cluster: cluster.id,
-            changed: changed.map((c) => c.rel),
-            imageCount: clusterImages.length,
-            modelTurns: record.modelTurns,
+            scope: cluster.scope,
+            changed: finalChanged,
+            imageCount,
+            modelTurns: totalTurns,
             inputTokens: usedIn,
+            syntaxRetries: totalSyntaxRetries,
             cumulativeInputTokens: roundFixInputTotal,
             withinBudget: !overSessionIn && !overSessionTurns && !overTotalIn,
+            completedAt: nowIso(),
           };
+          delete progress.pendingSyntax[cluster.id];
+          progress.completed[cluster.id] = entry;
+          saveSummary();
           fixBudgetLog.push(entry);
           log(
-            `[${stepId}] changed=[${entry.changed.join(", ") || "none"}] imgs=${entry.imageCount} turns=${entry.modelTurns}/${maxFixSessionTurns} in=${usedIn}/${maxFixSessionInput} cumIn=${roundFixInputTotal}/${maxFixTotalInput} withinBudget=${entry.withinBudget}`
+            `[${stepId}] changed=[${entry.changed.join(", ") || "none"}] imgs=${entry.imageCount} turns=${entry.modelTurns}/${maxFixSessionTurns} syntaxRetries=${totalSyntaxRetries} in=${usedIn}/${maxFixSessionInput} cumIn=${roundFixInputTotal}/${maxFixTotalInput} withinBudget=${entry.withinBudget}`
           );
           if (overTotalIn) {
             budgetExceeded = true;
@@ -1690,7 +2057,7 @@ async function main() {
         const initialClusters = built.clusters;
         const fixTag = `r${nextRoundBase + 1}`;
         log(`[stage4-fix] Running initial clustered fix (${fixTag}): ${initialClusters.map((c) => `${c.scope}[${c.allowedFiles.join(",")}|${c.images.length}img]`).join(" · ") || "none"}`);
-        await runClusteredFixes(initialClusters, fixTag);
+        await runClusteredFixes(initialClusters, fixTag, String(lastVerdict?.round || ""));
         if (globalAllowedFiles) {
           assertDeckEditScope(preRoundDeckSnap, snapshotDeckFiles(deckDir), globalAllowedFiles, `stage4-fix-${fixTag}-total`);
         }
@@ -1709,6 +2076,7 @@ async function main() {
         const roundNum = nextRoundBase + localRound;
         const label = `r${roundNum}`;
         const primary = await runSingleFreshCritic(label);
+        let activeCritiqueRound = label;
 
         if (primary.evalRes.pass) {
           if (primary.evalRes.needsConfirm) {
@@ -1721,6 +2089,7 @@ async function main() {
             log(`[stage4-gate-${label}-confirm] Confirmation critic FAILED: ${confirm.evalRes.reason}`);
             primary.parsed = confirm.parsed;
             primary.evalRes = confirm.evalRes;
+            activeCritiqueRound = `${label}-confirm`;
           } else {
             s4Passed = true;
             break;
@@ -1735,7 +2104,7 @@ async function main() {
           }
           const nextClusters = built.clusters;
           log(`[stage4-fix] Round ${label} failed; derived ${nextClusters.length} cluster(s) for ${nextTag}: ${nextClusters.map((c) => `${c.scope}[${c.allowedFiles.join(",")}|${c.images.length}img]`).join(" · ") || "none"}`);
-          const { ran, budgetExceeded } = await runClusteredFixes(nextClusters, nextTag);
+          const { ran, budgetExceeded } = await runClusteredFixes(nextClusters, nextTag, activeCritiqueRound);
           if (!ran) {
             log(`[stage4-fix] Stopping early: ${budgetExceeded ? "fix token budget exhausted" : "no permitted in-scope fix clusters remained"}.`);
             break;
