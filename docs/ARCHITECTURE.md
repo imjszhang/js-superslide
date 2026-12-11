@@ -39,11 +39,16 @@ export const mySlide = {
   hud: { color: "auto", font: "monoMed", alpha: 0.72 }, // or "#ffffff" | false
   narrative: {                // Optional metadata for script-sheet.md export
     role: "pivot",
+    polarity: "dark",
     connector: "BUT",
+    continuity: "axis",
+    proof: "juxtaposition-cut",
+    handoff: "...",
     question: "...",
     claim: "...",
     evidence: "...",
     source: "...",
+    callback: "...",
   },
   beats: [
     { dur: 2.2, delay: 0, hold: 3.5, page: "1" },

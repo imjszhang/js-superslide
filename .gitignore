@@ -14,6 +14,7 @@ decks/*
 !decks/deep-time/
 !decks/ice-core/
 !decks/physarum-tokyo/
+!decks/tacoma-flutter/
 .superslide-cache/
 .superslide-verify/
 .DS_Store

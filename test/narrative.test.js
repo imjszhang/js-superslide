@@ -282,20 +282,23 @@ test("analyzeDeckNarrative and static extractor support genre-neutral continuity
   }
 });
 
-test("renderPlanTemplate and scaffoldNewDeck generate decoupled Layer 1A / 1B Stage 1 plan.md without premature engine specs", () => {
+test("renderPlanTemplate and scaffoldNewDeck generate minimal decoupled Stage 1 plan.md and marked smoke placeholders", () => {
   const plan = renderPlanTemplate("demo-talk");
   assert.match(plan, /# demo-talk — Stage 1 Plan \(`decks\/demo-talk\/plan\.md`\)/);
   assert.match(plan, /Layer 1A/);
   assert.match(plan, /Layer 1B/);
+  assert.match(plan, /Truth Boundary & Delivery Mode/);
   assert.match(plan, /Do-Not-Invent/);
-  assert.match(plan, /30-Second Bare Screen-Copy Read-Through/);
-  assert.match(plan, /Causal & Information Spine Table/);
-  assert.match(plan, /Proof Grammar/);
+  assert.match(plan, /Causal Spine & Copy Intent/);
   assert.match(plan, /Lookdev Discovery Right/);
-  assert.match(plan, /Recommendation & Stage 1 Sign-Off/);
+  assert.match(plan, /1 primary direction if the user already specified/);
+  assert.match(plan, /5 binary `PASS`\/`FAIL` checks against verbatim prompt \+ raw sources \+ this plan/);
+  assert.match(plan, /Sign-Off & Selection/);
+  assert.match(plan, /Stage 2–3 Revision Notes/);
+  assert.match(plan, /scenes\/cover\.js.*scenes\/stage\.js.*transitions\.js.*index\.js/);
   assert.doesNotMatch(
     plan,
-    /ibl:|CanvasTexture|surface-peel|FocusMarker|InstancedMesh|stage\.volumetrics/i
+    /ibl:|CanvasTexture|surface-peel|FocusMarker|InstancedMesh|stage\.volumetrics|8\.2|8\.0/i
   );
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ss-new-deck-"));
@@ -319,15 +322,15 @@ test("renderPlanTemplate and scaffoldNewDeck generate decoupled Layer 1A / 1B St
     assert.match(md, /VETO-UNGROUNDED.*`plan\.md` \(Layer 1A, or legacy `brief\.md`\)/);
     assert.doesNotMatch(md, /Matches `brief\.md`/);
 
-    assert.match(plan, /Stage 1 Gate \(Vet → Sign-Off\):.*Blind Narrative Critic.*confirm \*\*Layer 1A\*\*/);
-    assert.match(plan, /One core focal device or transformation only/);
-    assert.match(plan, /smoke placeholder/i);
-    assert.match(plan, /Valid Roles:.*complication.*tradeoff/);
-
     const coverSrc = fs.readFileSync(path.join(deckDir, "scenes", "cover.js"), "utf8");
     assert.doesNotMatch(coverSrc, /01 · CINEMA STAGE|<= 22-40|Opening Layer 1 scene|FocusMarker/);
     assert.match(coverSrc, /DRAFT PLACEHOLDER/);
     assert.match(coverSrc, /<= 25 CJK chars \/ <= 15 words/);
+
+    const stageSrc = fs.readFileSync(path.join(deckDir, "scenes", "stage.js"), "utf8");
+    assert.match(stageSrc, /smoke placeholder/i);
+    assert.match(stageSrc, /DRAFT PLACEHOLDER/);
+    assert.doesNotMatch(stageSrc, /02 · NATIVE 3D STAGE|Entered via 3D surface-peel|Beat 2 orbits the camera/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

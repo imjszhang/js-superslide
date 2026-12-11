@@ -87,96 +87,30 @@ Usage:
 export function renderPlanTemplate(name) {
   return `# ${name} — Stage 1 Plan (\`decks/${name}/plan.md\`)
 
-> **Stage 1 Scope:** Lock facts, causal logic, and bare screen-copy intent in **Layer 1A** while keeping **Layer 1B** as divergent visual hypotheses *(Layer 1A / 1B are sections of this plan, distinct from the engine's core runtime vs. recipes layers)*. Keep any scaffolded \`scenes/cover.js\` / \`transitions.js\` strictly as runnable smoke placeholders until Stage 1 passes the Blind Narrative Critic gate and sign-off, then replace them starting in Stage 2.
+> **Stage 1 Contract:** Use any Markdown layout that reads cleanly (contract & 5 binary \`PASS\`/\`FAIL\` checks live in \`skills/superslide-author/references/narrative.md\`). Leave scaffolded \`scenes/cover.js\`, \`scenes/stage.js\`, \`transitions.js\`, and \`index.js\` untouched as runnable smoke placeholders until Stage 1 passes and is signed off.
 
----
+## Layer 1A · Locked Narrative & Truth Contract
 
-## Layer 1A · Hard Narrative & Truth Contract *(Locked after Stage 1 sign-off)*
+### Truth Boundary & Delivery Mode
+- **Subject & Links:** <!-- Exact name/casing, URL/repo/paper/date -->
+- **Delivery Mode:** \`standalone\` | \`keynote\` <!-- standalone: bare screen copy stands alone; keynote: live speaker voices nuance in notes[] -->
+- **Audience & Goal / CTA:** <!-- Who watches and what belief/action should shift -->
+- **Verified Facts & Sources:** <!-- Label explicitly as synthetic if fictional/illustrative -->
+- **Do-Not-Invent Boundary:** <!-- Claims, metrics, dates, or comparisons forbidden to fabricate -->
 
-### 1. Brief, Delivery Mode & Truth Boundary
+### Causal Spine & Copy Intent
+<!-- Ordered per-scene claims/turns, readable draft screen-copy intent (standalone must read cleanly on its own), and notes[] direction. Keep independent of engine/visual implementation. -->
 
-- **Identity & Links:** <!-- Exact project/brand/topic name, casing, tagline, URL, repo, paper, or event date -->
-- **Delivery Mode:** \`standalone\` | \`keynote\` <!-- standalone: bare 30s screen copy must stand alone; keynote: live speaker voices nuance in notes[] -->
-- **Audience & Desired Shift / CTA:** <!-- Who watches, what belief/action should change -->
-- **Tension Pattern(s):** \`expectation-vs-reality\` | \`scale-or-mechanism-reveal\` | \`mystery-to-root-cause\` | \`constraint-tradeoff-choice\` | \`thesis-counterexample-synthesis\`
-- **Target Runtime Band & Scale:** <!-- ~60–90 s → 3–4 scenes / 8–12 beats · ~2–3 min → 4–6 scenes / 13–22 beats · ~3–5 min → 6–8 scenes / 20–30 beats -->
+## Layer 1B · Visual Direction Hypotheses *(Starting Compass, Not Locked)*
 
-#### Verified Facts & Sources
-- <!-- Source-verified facts, exact figures, measurement conditions, and dates -->
+> **Lookdev Discovery Right:** Only Layer 1A locks at sign-off. Stage 2–3 may upgrade or replace concrete visual objects, layouts, transitions, and beat timings whenever GPU renders reveal a stronger solution, keeping Layer 1A intact.
 
-#### Explicit Do-Not-Invent List
-- <!-- Forbidden claims, unverified comparative benchmarks, fabricated counts/dates/pricing, or synthetic demo boundaries -->
+<!-- Propose 2–3 genuinely distinct visual directions showing how key scenes prove their claims (or 1 primary direction if the user already specified a clear visual style), plus a brief recommendation and candidate Stage 2 Hero Scene. Defer shaders, engine APIs, and cut-by-cut transition scripts to Stage 2–3. -->
 
----
-
-### 2. Cohesive Threads *(World-Agnostic)*
-
-- **Setup → Payoff Anchor(s):** <!-- Early question, anomaly, metric/axis, or motif revisited and transformed in the final scene -->
-- **Optional Corner Folio Arc:** <!-- State/ratio/time marker progression (or omit if sequential) -->
-- **Acoustic Energy Arc:** <!-- High-level contrast only: drive / drop / silence / release — no synth code -->
-
----
-
-### 3. 30-Second Bare Screen-Copy Read-Through *(Zero Visuals, Zero \`notes[]\`)*
-
-1. **OPEN · \`s01-open\`**
-   - <!-- Draft bare screen line(s) establishing tension or anomaly without upfront billboard slogans -->
-2. **↳ BUT / WHY / THEREFORE · \`s02-turn\`**
-   - <!-- Causal escalation answering or complicating Scene 1 -->
-3. **↳ SO · \`s03-close\`**
-   - <!-- Resolution, tradeoff synthesis, or earned payoff + CTA -->
-
----
-
-### 4. Causal & Information Spine Table
-
-> **Hard Prohibition inside Layer 1A:** Do **not** include engine APIs, GLSL/shader names, lighting/mesh coordinates, concrete prop dimensions, or \`0.1s\` micro-timing schedules.
-
-| Scene ID | Connector | Role | Core Claim / Open Question | Proof Grammar | Beat Count & Pacing Roles | Draft Screen Lines *(intent + copy budget ≤ 25 CJK / ≤ 15 words per beat)* | \`notes[]\` Direction & Source / Caveat |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| \`s01-open\` | — *(OPEN)* | \`tension\` | **Claim:** ... **Opens:** ... | \`primary-artifact\` | **2–3 beats:** \`punch → turn\` | <!-- Draft copy budget --> | <!-- Non-redundant VO + source/caveat --> |
-| \`s02-turn\` | \`BUT\` | \`mechanism\` | **Claim:** ... **Opens:** ... | \`mechanism-test\` | **3–4 beats:** \`unfold → turn → hold\` | <!-- Draft copy budget --> | <!-- Non-redundant VO + source/caveat --> |
-| \`s03-close\` | \`SO\` | \`callback\` | **Claim:** ... | \`juxtaposition-cut\` | **2–3 beats:** \`punch → breath → hold\` | <!-- Draft copy budget --> | <!-- Non-redundant VO + source/caveat --> |
-
-<!-- Valid Roles: setup | tension | complication | mechanism | evidence | pivot | tradeoff | choice | callback -->
-<!-- Valid Proof Grammars: scale-shift | mechanism-test | juxtaposition-cut | interactive-probe | primary-artifact -->
-<!-- Valid Pacing Roles: punch | unfold | turn | breath | hold -->
-
----
-
-## Layer 1B · Visual Direction Space *(Soft Hypotheses — 2–3 Distinct Concept Cards)*
-
-> **Lookdev Discovery Right:** Only **Layer 1A** locks at Stage 1 sign-off. The selected Layer 1B direction is a **starting compass, not a binding blueprint** — during Stage 2 (Hero Slice) and Stage 3 (Remaining Scenes), concrete visual objects, staging layouts, continuity carriers, and exact timings may be upgraded or replaced whenever real GPU renders reveal a sharper solution, provided Layer 1A's facts, causal spine, proof logic, and delivery legibility stay intact (sync a brief revision note back to \`plan.md\`).
-
-### Direction A · *Working Title*
-- **Territory, \`medium\` Blend & Polarity Arc:** <!-- Distinct material/aesthetic quadrant (vary opacity, organic vs. machined, finish, and flat vs. volumetric — never repeat a material family across cards); medium blend from graphic / tactile / architectural / world; e.g., dark → dark → light -->
-- **Primary Continuity Primitive (\`axis\` | \`portal\` | \`rhyme\` | \`object\`):** <!-- One sentence describing the overarching cross-scene seam grammar (reserve portal for true aperture/viewport crossings); defer cut-by-cut transition scripts until Stage 2–3 -->
-- **Per-Scene One-Line Proof Twists:**
-  - \`s01-open\`: <!-- One core focal device or transformation only (no side-by-side prop clutter; zero APIs, shaders, or sub-second timings) -->
-  - \`s02-turn\`: <!-- One core focal device or transformation only -->
-  - \`s03-close\`: <!-- One core focal device or transformation only -->
-- **Optional Signature Interaction:** <!-- 1 line (or None) -->
-- **Main Creative Risk:** <!-- 1 line -->
-
-### Direction B · *Working Title*
-- **Territory, \`medium\` Blend & Polarity Arc:** <!-- Distinct territory, different opening polarity (at least one direction opens dark or mid) and non-mechanical polarity shape -->
-- **Primary Continuity Primitive (\`axis\` | \`portal\` | \`rhyme\` | \`object\`):** <!-- Different continuity primitive from Direction A in one sentence -->
-- **Per-Scene One-Line Proof Twists:**
-  - \`s01-open\`: <!-- One core focal device or transformation only -->
-  - \`s02-turn\`: <!-- One core focal device or transformation only -->
-  - \`s03-close\`: <!-- One core focal device or transformation only -->
-- **Optional Signature Interaction:** <!-- 1 line (or None) -->
-- **Main Creative Risk:** <!-- 1 line -->
-
-<!-- Optional Direction C · *Working Title*: add a third genuinely distinct territory card using the same 4-item format when helpful. -->
-
----
-
-### Recommendation & Stage 1 Sign-Off
-
-<!-- 2-sentence recommendation naming which direction (or hybrid) best fits the brief's energy and audience, plus the candidate Stage 2 Hero Scene. -->
-
-**Stage 1 Gate (Vet → Sign-Off):** First run the zero-context **Blind Narrative Critic** gate (\`0/5\` vetoes, mean \`≥ 8.2\`, min \`≥ 8.0\`, 4 bare-screen gut-checks) and fix any fail; **then** confirm **Layer 1A** and choose a direction (or hybrid) from **Layer 1B** before replacing the placeholder scaffold in Stage 2. *(In autonomous/headless runs, pick the strongest vetted direction here with a brief rationale and note your self-audit if no subagent tool is available.)*
+## Gate & Decision
+- **Stage 1 Gate (5 binary \`PASS\`/\`FAIL\` checks against verbatim prompt + raw sources + this plan):** <!-- Pending / PASS (+ any revised items or self-audit note) -->
+- **Sign-Off & Selection:** <!-- Pending / Layer 1A locked · chosen (or hybrid) direction · Stage 2 Hero Scene -->
+- **Stage 2–3 Revision Notes:** <!-- Optional: brief note when lookdev upgrades diverge from Layer 1B -->
 `;
 }
 
@@ -343,7 +277,11 @@ export const cover = {
 
   fs.writeFileSync(
     path.join(dir, "scenes", "stage.js"),
-    `import * as THREE from "three";
+    `/**
+ * Runnable 3D smoke placeholder scene emitted by \`superslide new\`.
+ * Complete and vet \`plan.md\` first (Stage 1), then replace this file in Stage 2–3.
+ */
+import * as THREE from "three";
 import { clamp, cue, ease, handFloat, lerp } from "superslide";
 
 export const stage = {
@@ -356,8 +294,8 @@ export const stage = {
     { dur: 3.4, hold: 4.4, page: "02A" },
   ],
   notes: [
-    "Entered via 3D surface-peel from transitions.js onto a lit ctx.stage() with procedural studio IBL and soft shadows.",
-    "Beat 2 orbits the camera and shifts focus while FocusMarker frames the spatial thesis.",
+    "Placeholder scene note — replace with non-redundant context, caveats, or pacing cues instead of narrating visible motion.",
+    "Placeholder beat 2 note — delete this file once your Stage 2–3 scenes are mounted.",
   ],
   create(ctx) {
     const stg = ctx.stage({
@@ -396,7 +334,7 @@ export const stage = {
     stg.add(floor, knot);
 
     const ov = ctx.overlay();
-    const kicker = ctx.text("02 · NATIVE 3D STAGE", {
+    const kicker = ctx.text("DRAFT PLACEHOLDER", {
       x: 160,
       y: 130,
       size: 24,
